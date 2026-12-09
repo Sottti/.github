@@ -1,7 +1,4 @@
 {
   "branch": "develop",
-  "verify": [
-    "python3 -m unittest discover -s tests",
-    "python3 scripts/validate_repository.py"
-  ]
+  "verify": "./tools/readiness_check.sh"
 }
