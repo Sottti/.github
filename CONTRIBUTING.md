@@ -107,19 +107,16 @@ Agent-Workflows owns the [full procedure and shared tooling](https://github.com/
 Templates supply author guidance; the shared agent workflow performs the check.
 No new reporting section, CI workflow or schedule is required.
 
-## Protected branches and merge requirements
+## Protected branches and landing requirements
 
 Follow the [common branch protection policy](branch-protection/README.md).
-Use pull requests for the default branch and `develop`, run the applicable
-local verification on the current candidate and base, obtain the required
-independent review, and address review feedback before merging. Resolve completed inline review threads; handle top-level comments
-explicitly as well. Do not bypass unmet gates.
+Day-to-day changes integrate directly onto `develop` (the default branch) as a single linear commit using the shared `land` skill (`skills/land/scripts/land.py` in `Sottti/Agent-Workflows`) and each active repository's `.land.json`. Before landing, run the repository's verification checks on the exact candidate rebased onto `origin/develop` and obtain one local fresh-agent peer review. Pull requests remain available for exceptions (Dependabot, blocked or incomplete work, or when asked).
 
 Hosted Codex review is disabled, so the independent review is one local peer
-review: before merging, a fresh agent that did not write the change reviews the
-PR's current head, and its findings are addressed. One review is enough. When the
+review: before landing (or merging an exception PR), a fresh agent that did not write the change reviews the
+diff and commit message, and its findings are addressed. One review is enough. When the
 fixes change logic, one fresh agent checks only the changes since the review;
-fixes to docs or tests, and a clean merge of the base, need no check. Self-review
+fixes to docs or tests, and a clean rebase onto the base, need no check. Self-review
 does not count.
 
 Apply the policy when setting up a new repository: GitHub does not inherit

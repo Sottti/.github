@@ -1,10 +1,11 @@
 # Branch protection and CI execution
 
 The common policy protects the default branch and `develop`, including a
-`develop` branch created later. It requires pull requests and resolved review
-threads, blocks force pushes and branch deletion, and has no bypass actors,
-including administrators. Preserve unrelated security rules and stricter
-non-CI protections. Required approvals remain zero for solo maintenance.
+`develop` branch created later. It blocks branch deletion and force pushes,
+requires linear history, and has no bypass actors, including administrators.
+Pull requests are optional (used for Dependabot and exceptions) rather than
+required for day-to-day direct integration onto `develop`. Preserve unrelated
+security rules and stricter non-CI protections.
 
 Local verification on the current candidate/base and independent review remain
 required before merge. Assess any review findings and top-level comments.

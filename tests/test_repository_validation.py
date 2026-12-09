@@ -35,23 +35,13 @@ class RepositoryValidationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Invalid YAML'):
             validate_tree(self.root)
 
-    def test_solo_maintenance_blockers_and_check_bypasses_are_rejected(self):
+    def test_pull_request_gate_is_rejected_in_default_ruleset(self):
         path = self.root / 'branch-protection/ruleset.json'
-        original = json.loads(path.read_text())
-        changes = [
-            ('pull_request', 'required_approving_review_count', 1),
-            ('pull_request', 'required_approving_review_count', False),
-            ('pull_request', 'require_code_owner_review', True),
-            ('pull_request', 'require_last_push_approval', True),
-            ('pull_request', 'required_review_thread_resolution', False),
-        ]
-        for kind, key, value in changes:
-            with self.subTest(rule=kind, parameter=key):
-                policy = copy.deepcopy(original)
-                next(rule for rule in policy['rules'] if rule['type'] == kind)['parameters'][key] = value
-                path.write_text(json.dumps(policy))
-                with self.assertRaises(ValueError):
-                    validate_tree(self.root)
+        policy = json.loads(path.read_text())
+        policy['rules'].append({'type': 'pull_request', 'parameters': {'required_approving_review_count': 0}})
+        path.write_text(json.dumps(policy))
+        with self.assertRaisesRegex(ValueError, 'Unexpected or missing policy rules'):
+            validate_tree(self.root)
 
 
 
@@ -146,7 +136,7 @@ class RepositoryValidationTest(unittest.TestCase):
     def test_non_ci_safeguards_remain_required(self):
         path = self.root / 'branch-protection/ruleset.json'
         original = json.loads(path.read_text())
-        for kind in ('deletion', 'non_fast_forward', 'pull_request'):
+        for kind in ('deletion', 'non_fast_forward', 'required_linear_history'):
             policy = copy.deepcopy(original)
             policy['rules'] = [r for r in policy['rules'] if r['type'] != kind]
             path.write_text(json.dumps(policy))

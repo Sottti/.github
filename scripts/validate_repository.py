@@ -42,18 +42,8 @@ def validate_policy(policy):
         'Protect the default branch and develop without exclusions')
     rules = {rule['type']: rule for rule in policy['rules']}
     require(len(rules) == len(policy['rules']), 'Duplicate rule types')
-    require(set(rules) == {'deletion', 'non_fast_forward', 'pull_request'},
+    require(set(rules) == {'deletion', 'non_fast_forward', 'required_linear_history'},
             'Unexpected or missing policy rules')
-    expected_pr = {
-        'required_approving_review_count': 0,
-        'dismiss_stale_reviews_on_push': True,
-        'require_code_owner_review': False,
-        'require_last_push_approval': False,
-        'required_review_thread_resolution': True,
-        'allowed_merge_methods': ['merge', 'squash', 'rebase'],
-    }
-    require(json.dumps(rules['pull_request'].get('parameters'), sort_keys=True) == json.dumps(expected_pr, sort_keys=True),
-            'Pull request policy must preserve zero approvals and the documented review settings')
 
 
 TRUSTED_JOB = """github.repository == 'Sottti/.github' &&
