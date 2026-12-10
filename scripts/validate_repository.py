@@ -123,7 +123,7 @@ def validate_cleanup_workflow(workflow):
     events = workflow.get('on') or {}
     require(set(events) == {'schedule', 'workflow_dispatch'},
             'Branch cleanup runs only on its weekly schedule or by hand')
-    require(events['schedule'] == [{'cron': '46 3 * * 0', 'timezone': 'Europe/Madrid'}],
+    require(events['schedule'] == [{'cron': '30 3 * * 0', 'timezone': 'Europe/Madrid'}],
             'Keep the branch cleanup in its timetable slot')
     dispatch = events.get('workflow_dispatch') or {}
     require(dispatch.get('inputs', {}).get('dry_run', {}).get('default') is True,

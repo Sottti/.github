@@ -137,20 +137,22 @@ repository runs the shared [branch cleanup](../CONTRIBUTING.md#branch-cleanup)
 once a week, outside the validation timetable above and in addition to its
 validation policy (owner, 10 December 2026). This includes the PR-and-manual
 repositories. Each run is one short job, and a repository with nothing to clean
-ends after a few API calls, without a checkout. The slots are staggered so they
-never queue behind each other or behind the Monday 00:38 validation.
+ends after a few API calls, without a checkout. All of them run together, on
+**Sunday at 03:30 Europe/Madrid** (owner, 10 December 2026): nine single jobs
+stay well under GitHub's concurrent-job limit and clear of the Monday 00:38
+validation. Add a new repository's cleanup to the same slot.
 
 | Repository | Day | Local time |
 | --- | --- | --- |
+| .github | Sunday | 03:30 |
+| Agent-Workflows | Sunday | 03:30 |
+| Android-App-Template | Sunday | 03:30 |
+| Android-Interview-Practice | Sunday | 03:30 |
+| Morylia | Sunday | 03:30 |
+| Morylia-Dashboard | Sunday | 03:30 |
+| Morylia-Dashboard-Data | Sunday | 03:30 |
+| RollerCoasters | Sunday | 03:30 |
 | Web | Sunday | 03:30 |
-| Morylia-Dashboard | Sunday | 03:34 |
-| Morylia-Dashboard-Data | Sunday | 03:36 |
-| Agent-Workflows | Sunday | 03:42 |
-| Android-Interview-Practice | Sunday | 03:44 |
-| .github | Sunday | 03:46 |
-| Android-App-Template | Sunday | 03:48 |
-| RollerCoasters | Sunday | 03:52 |
-| Morylia | Monday | 03:38 |
 
 Repositories marked **No automation** above, and other historical
 repositories, have no cleanup.

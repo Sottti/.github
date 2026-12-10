@@ -163,7 +163,7 @@ without blobs, which needs the default credentials because the deletions push.
 | `token` | `github.token` | Reads pull requests and pushes the deletions |
 
 Each repository keeps a short caller workflow with what cannot be shared: its
-`schedule` slot from the [branch cleanup timetable](branch-protection/README.md#branch-cleanup-timetable),
+shared `schedule` slot from the [branch cleanup timetable](branch-protection/README.md#branch-cleanup-timetable),
 a `workflow_dispatch` whose `dry_run` defaults to `true`, its repository guard,
 `contents: write` and `pull-requests: read`, `timeout-minutes: 10`, a
 `branch-cleanup` concurrency group that does not cancel a running cleanup, and

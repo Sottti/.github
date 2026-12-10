@@ -98,4 +98,4 @@ action that every active repository calls weekly to delete merged, abandoned
 and stale branches. [CONTRIBUTING.md](CONTRIBUTING.md#branch-cleanup) describes
 its rules, inputs and caller workflow, and the
 [branch cleanup timetable](branch-protection/README.md#branch-cleanup-timetable)
-lists each repository's slot.
+gives the shared slot.
