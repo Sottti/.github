@@ -110,10 +110,10 @@ No new reporting section, CI workflow or schedule is required.
 ## Protected branches and landing requirements
 
 Follow the [common branch protection policy](branch-protection/README.md).
-Day-to-day changes integrate directly onto `develop` (the default branch) as a single linear commit using the shared `land` skill (`skills/land/scripts/land.py` in `Sottti/Agent-Workflows`) and each active repository's `.land.json`. Before landing, run the repository's verification checks on the exact candidate rebased onto `origin/develop` and obtain one local fresh-agent peer review. Pull requests remain available for exceptions (Dependabot, blocked or incomplete work, or when asked).
+Day-to-day changes integrate directly onto `develop` (the default branch) as a single linear commit using the shared `land` skill (`skills/land/scripts/land.py` in `Sottti/Agent-Workflows`) and each active repository's `.land.json`. Before landing, run the repository's verification checks on the exact candidate rebased onto `origin/develop` and obtain one local fresh-agent peer review. Never open a pull request (owner, 10 December 2026): if work is blocked or incomplete, stop and tell the owner instead. Pull requests that Dependabot opens itself may still be reviewed and merged.
 
 Hosted Codex review is disabled, so the independent review is one local peer
-review: before landing (or merging an exception PR), a fresh agent that did not write the change reviews the
+review: before landing (or merging a Dependabot PR), a fresh agent that did not write the change reviews the
 diff and commit message, and its findings are addressed. One review is enough. When the
 fixes change logic, one fresh agent checks only the changes since the review;
 fixes to docs or tests, and a clean rebase onto the base, need no check. Self-review

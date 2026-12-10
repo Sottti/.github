@@ -1,8 +1,8 @@
 # Agent guidance
 
-## Creating GitHub issues and pull requests
+## Creating GitHub issues
 
-Before composing an issue or PR title or body, read the current
+Before composing an issue title or body, read the current
 [shared contribution guide](https://github.com/Sottti/.github/blob/develop/CONTRIBUTING.md)
 and the appropriate template from `Sottti/.github` on `develop`:
 
@@ -12,8 +12,6 @@ gh api 'repos/Sottti/.github/contents/CONTRIBUTING.md?ref=develop' -H 'Accept: a
 gh api 'repos/Sottti/.github/contents/.github/ISSUE_TEMPLATE/bug_report.md?ref=develop' -H 'Accept: application/vnd.github.raw+json'
 # For other issues:
 gh api 'repos/Sottti/.github/contents/.github/ISSUE_TEMPLATE/task.md?ref=develop' -H 'Accept: application/vnd.github.raw+json'
-# For a pull request:
-gh api 'repos/Sottti/.github/contents/.github/pull_request_template.md?ref=develop' -H 'Accept: application/vnd.github.raw+json'
 ```
 
 Apply the shared title rules and fill the selected template before submitting.
@@ -29,10 +27,8 @@ Read the shared CI policy in `CONTRIBUTING.md` and
 run its existing validation on every PR and on explicit manual dispatch from
 `develop`, cancel superseded PR runs, and use no weekly or post-merge run.
 The weekly branch cleanup is not validation and is the one scheduled workflow.
-Run applicable local checks, assess the actual PR check and obtain independent
-review before merge. When every requirement is met and nothing is left for
-the owner to decide, merge your own PR without asking, as
-[Merging](CONTRIBUTING.md#merging) describes. Do not add required CI status
+Run applicable local checks and obtain independent review, then push straight
+to `develop`. Never open a pull request (owner, 10 December 2026). If work is blocked or incomplete, stop and tell the owner instead. Pull requests that Dependabot opens itself may still be reviewed and merged. Do not add required CI status
 gates or revive retired restoration instructions. Other repositories retain
 their own approved PR, weekly, manual-only or no-automation policy; shared
 templates do not enable their CI.
