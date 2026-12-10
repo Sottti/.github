@@ -25,8 +25,14 @@ Talk-To-Google-Health publishes manually only. The owner-approved exceptions
 are `Sottti/.github`, `Sottti/Android-App-Template` and `Sottti/RollerCoasters`:
 their existing validation runs on every PR and on manual dispatch, without
 weekly or post-merge CI. Android App Template retains advanced CodeQL analysis.
+`Sottti/Web` has the deploy exception described below.
 Dependabot follows the separate [monthly maintenance policy](#monthly-dependency-updates). Other repositories
 do not inherit this execution policy from the shared templates.
+
+`Sottti/Web` has an owner-approved deploy exception (19 November and 10 December
+2026): each push to `develop` runs its readiness check (`tools/readiness_check.sh lite`)
+and then deploys to Firebase; a failed check stops the deploy. Its weekly run calls
+readiness full. It adds no required status check.
 
 Do not require CI status checks on protected branches: weekly results do not
 validate each PR. Remove overlapping CI requirements from every effective
