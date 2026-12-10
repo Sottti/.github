@@ -35,7 +35,7 @@ ALWAYS_KEEP = ("main", "dependabot/*")
 # land squashes a session's work into a new commit on the base, so these branches never look merged by history,
 # and once the base moves on most no longer merge cleanly enough for the content check either.
 DEFAULT_SESSION_PREFIXES = ("claude/", "codex/", "test/")
-DEFAULT_STALE_DAYS = 7
+DEFAULT_STALE_DAYS = 30
 
 
 @dataclass(frozen=True)
@@ -106,7 +106,7 @@ def remote_branches() -> list[tuple[str, str, datetime.datetime]]:
     lines = git("for-each-ref", "--format=%(refname:lstrip=3)%09%(objectname)%09%(committerdate:iso-strict)",
                 "refs/remotes/origin")
     branches = []
-    for line in filter(None, lines.splitlines()):
+    for line in filter(None, lines.split("\n")):
         name, sha, date = line.split("\t")
         if name != "HEAD":
             branches.append((name, sha, datetime.datetime.fromisoformat(date)))
@@ -115,50 +115,50 @@ def remote_branches() -> list[tuple[str, str, datetime.datetime]]:
 
 def merged_branches(base: str) -> set[str]:
     names = git("for-each-ref", "--format=%(refname:lstrip=3)", f"--merged=refs/remotes/origin/{base}",
-                "refs/remotes/origin").splitlines()
+                "refs/remotes/origin").split("\n")
     return {name for name in names if name and name != "HEAD"}
 
 
-def merges_to_nothing(name: str, base: str, base_tree: str) -> bool:
-    """Whether merging the branch into the base leaves the base's tree as it is: its work is already there."""
+def merges_to_nothing(name: str, base: str, base_tree: str) -> bool | None:
+    """Whether merging the branch into the base leaves the base's tree as it is: its work is already there.
+
+    None when the check itself failed: the caller keeps that branch this run, whatever the other rules say.
+    """
     result = subprocess.run(["git", "merge-tree", "--write-tree", "--no-messages", f"refs/remotes/origin/{base}",
                              f"refs/remotes/origin/{name}"], capture_output=True, text=True)
     # Exit 1 is a conflict, which proves nothing. Anything else, such as unrelated histories or a failed lazy blob
     # fetch, keeps this one branch rather than stopping every later deletion.
     if result.returncode not in (0, 1):
         print(f"Keeping {name}: git merge-tree failed: {result.stderr.strip()}", file=sys.stderr)
-        return False
+        return None
     return result.returncode == 0 and result.stdout.split("\n", 1)[0].strip() == base_tree
 
 
-def pull_requests(repository: str, token: str, state: str) -> Iterable[dict]:
-    page = 1
-    while True:
-        request = urllib.request.Request(
-            f"https://api.github.com/repos/{repository}/pulls?state={state}&per_page=100&page={page}",
-            headers={"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
-                     "X-GitHub-Api-Version": "2022-11-28"})
+def api_list(url: str, token: str) -> Iterable[dict]:
+    """Every item of a paginated REST list, following GitHub's rel="next" links.
+
+    A reply that is not a list stops the run: read as empty, it could drop an open pull request's protection.
+    """
+    while url:
+        request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
+                                                       "Authorization": f"Bearer {token}",
+                                                       "X-GitHub-Api-Version": "2022-11-28"})
         with urllib.request.urlopen(request, timeout=30) as response:
-            pulls = json.load(response)
-        yield from pulls
-        if len(pulls) < 100:
-            return
-        page += 1
+            items = json.load(response)
+            links = response.headers.get("Link") or ""
+        if not isinstance(items, list):
+            raise RuntimeError(f"Expected a list from {url}, got {type(items).__name__}.")
+        yield from items
+        url = next((match.group(1) for match in re.finditer(r'<([^>]+)>;\s*rel="next"', links)), "")
+
+
+def pull_requests(repository: str, token: str, state: str) -> Iterable[dict]:
+    return api_list(f"https://api.github.com/repos/{repository}/pulls?state={state}&per_page=100", token)
 
 
 def branch_names(repository: str, token: str) -> Iterable[str]:
-    page = 1
-    while True:
-        request = urllib.request.Request(
-            f"https://api.github.com/repos/{repository}/branches?per_page=100&page={page}",
-            headers={"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
-                     "X-GitHub-Api-Version": "2022-11-28"})
-        with urllib.request.urlopen(request, timeout=30) as response:
-            branches = json.load(response)
-        yield from (branch["name"] for branch in branches)
-        if len(branches) < 100:
-            return
-        page += 1
+    return (branch["name"] for branch in api_list(f"https://api.github.com/repos/{repository}/branches?per_page=100",
+                                                  token))
 
 
 def open_pull_request_branches(repository: str, token: str) -> set[str]:
@@ -195,27 +195,55 @@ def pull_request_facts(repository: str, token: str) -> tuple[set[str], dict[str,
     return open_names, {ref: sha for ref, (_, sha) in abandoned.items() if sha}
 
 
-def delete(names_and_shas: list[tuple[str, str]], push: Callable[[list[str]], str]) -> list[str]:
-    """Deletes the branches in batches and returns the ones that could not go.
+def delete(names_and_shas: list[tuple[str, str]], push: Callable[[list[str]], str],
+           in_use: Callable[[], set[str]] = set) -> tuple[list[str], list[str]]:
+    """Deletes the branches in batches and returns the ones it deleted and the ones that could not go.
 
     Each deletion leases the head it was judged at, so a branch pushed to or deleted since the fetch is left as it
     is, which is not a failure. Without --atomic the remote applies every ref it can, and --porcelain reports each
-    ref, so one stale ref holds back only itself.
+    ref, so one stale ref holds back only itself. A lease cannot see pull requests, so in_use re-reads the branches
+    open pull requests use just before each batch, and a branch one started using since the check stays.
     """
-    failed = []
+    gone, failed = [], []
     for start in range(0, len(names_and_shas), BATCH):
-        batch = names_and_shas[start:start + BATCH]
+        protected = in_use()
+        batch = []
+        for name, sha in names_and_shas[start:start + BATCH]:
+            if name in protected:
+                print(f"Kept {name}: an open pull request uses it now.")
+            else:
+                batch.append((name, sha))
+        if not batch:
+            continue
         arguments = [f"--force-with-lease=refs/heads/{name}:{sha}" for name, sha in batch]
         arguments += [f":refs/heads/{name}" for name, _ in batch]
-        output = push(arguments)
-        deleted = {match.group(1) for match in re.finditer(r"^-\t:refs/heads/(\S+)\t\[deleted\]$", output, re.M)}
-        stale = set(re.findall(r"^!\t\(delete\):refs/heads/(\S+)\t\[rejected\] \(stale info\)$", output, re.M))
+        deleted, stale = porcelain(push(arguments))
         for name, _ in batch:
-            if name in stale:
+            if name in deleted:
+                gone.append(name)
+            elif name in stale:
                 print(f"Kept {name}: it moved or went since the check.")
-            elif name not in deleted:
+            else:
                 failed.append(name)
-    return failed
+    return gone, failed
+
+
+def porcelain(output: str) -> tuple[set[str], set[str]]:
+    """The branches git push --porcelain reports deleted, and those its lease held back.
+
+    Each ref line is flag, tab, from:to, tab, summary; splitting on the tabs keeps any character Git allows in a name.
+    """
+    deleted, stale = set(), set()
+    for line in output.split("\n"):
+        fields = line.split("\t")
+        if len(fields) < 3 or ":refs/heads/" not in fields[1]:
+            continue
+        name = fields[1].split(":refs/heads/", 1)[1]
+        if fields[0] == "-" and fields[2] == "[deleted]":
+            deleted.add(name)
+        elif fields[0] == "!" and fields[2] == "[rejected] (stale info)":
+            stale.add(name)
+    return deleted, stale
 
 
 def git_push(arguments: list[str]) -> str:
@@ -254,6 +282,14 @@ def main(argv: list[str]) -> int:
         print(f"No origin/{settings.base}: check out every branch with fetch-depth: 0.", file=sys.stderr)
         return 1
 
+    # Checkout resets the base's remote ref to the commit that started the run, which a re-run of an old run would
+    # compare against. Judge every branch against the base as it is now.
+    refresh = subprocess.run(["git", "fetch", "--quiet", "--no-tags", "origin",
+                              f"+refs/heads/{settings.base}:refs/remotes/origin/{settings.base}"],
+                             capture_output=True, text=True)
+    if refresh.returncode != 0:
+        print(f"Could not fetch the latest {settings.base}: {refresh.stderr.strip()}", file=sys.stderr)
+        return 1
     open_names, abandoned = pull_request_facts(repository, token)
     merged = merged_branches(settings.base)
     base_tree = git("rev-parse", f"refs/remotes/origin/{settings.base}^{{tree}}")
@@ -262,22 +298,28 @@ def main(argv: list[str]) -> int:
     branches = remote_branches()
     for name, sha, last_commit in branches:
         protected = settings.kept(name) or name in open_names
+        # The content check is the slow one, so it runs only where its answer could matter.
+        content_merged = not protected and name not in merged and merges_to_nothing(name, settings.base, base_tree)
+        if content_merged is None:
+            continue
         branch = Branch(
-            name=name, sha=sha, last_commit=last_commit, merged=name in merged,
-            # The content check is the slow one, so it runs only where its answer could matter.
-            content_merged=not protected and name not in merged and merges_to_nothing(name, settings.base,
-                                                                                         base_tree),
+            name=name, sha=sha, last_commit=last_commit, merged=name in merged, content_merged=content_merged,
             open_pull_request=name in open_names, closed_unmerged_at_head=abandoned.get(name) == sha)
         reason = deletion_reason(branch, now, settings)
         if reason:
-            print(f"{'Would delete' if dry_run else 'Deleting'} {name}: {reason}.")
+            # The SHA restores the branch if it should not have gone: git push origin <sha>:refs/heads/<name>.
+            print(f"{'Would delete' if dry_run else 'Deleting'} {name} at {sha}: {reason}.")
             doomed.append((name, sha))
 
-    failed = [] if dry_run else delete(doomed, git_push)
+    if dry_run:
+        print(f"{len(doomed)} of {len(branches)} branches to delete.")
+        return 0
+    gone, failed = delete(doomed, git_push, lambda: open_pull_request_branches(repository, token))
     for name in failed:
         print(f"Could not delete {name}.", file=sys.stderr)
-    verb = "to delete" if dry_run else "deleted"
-    print(f"{len(doomed) - len(failed)} of {len(branches)} branches {verb}.")
+    kept = len(doomed) - len(gone) - len(failed)
+    print(f"{len(gone)} of {len(branches)} branches deleted" + (f"; {kept} kept since the check" if kept else "")
+          + (f"; {len(failed)} could not be deleted" if failed else "") + ".")
     return 1 if failed else 0
 
 

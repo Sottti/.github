@@ -30,6 +30,11 @@ of these defaults; its agents read that repository's templates instead.
 
 ## Shared pull request template
 
+Pull requests are not the default (owner, 10 December 2026): day-to-day changes
+land straight on `develop` (see [CONTRIBUTING.md](CONTRIBUTING.md#protected-branches-and-landing-requirements)).
+The template still applies to the pull requests that exist: Dependabot's, a
+documented repository exception, and any the owner explicitly asks for.
+
 The [pull request template](.github/pull_request_template.md) asks for a
 Summary of the delivered change and Verification with actual results and the
 tested revision. Details, Related and PR Stack are optional. Linked issues own

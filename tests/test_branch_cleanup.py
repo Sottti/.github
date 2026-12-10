@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import datetime
 import io
+import json
 import os
 import re
 import subprocess
@@ -52,8 +53,8 @@ class DeletionReasonTest(unittest.TestCase):
     def test_deletes_session_branches_once_stale(self):
         for prefix in ("claude/", "codex/", "test/"):
             with self.subTest(prefix=prefix):
-                self.assertIsNone(cleanup.deletion_reason(branch(prefix + "x", days=6.9), NOW, DEFAULT))
-                self.assertEqual(cleanup.deletion_reason(branch(prefix + "x", days=7), NOW, DEFAULT), "no commit for 7 days")
+                self.assertIsNone(cleanup.deletion_reason(branch(prefix + "x", days=29.9), NOW, DEFAULT))
+                self.assertEqual(cleanup.deletion_reason(branch(prefix + "x", days=30), NOW, DEFAULT), "no commit for 30 days")
 
     def test_never_deletes_other_unmerged_branches_for_age(self):
         for name in ("sotti/x", "fix/x", "feature/claude/x"):
@@ -65,7 +66,7 @@ class SettingsTest(unittest.TestCase):
     def test_defaults_match_the_documented_inputs(self):
         settings = cleanup.settings_from({})
         self.assertEqual(settings, cleanup.Settings(base="develop", keep=(),
-                                                    session_prefixes=("claude/", "codex/", "test/"), stale_days=7))
+                                                    session_prefixes=("claude/", "codex/", "test/"), stale_days=30))
 
     def test_reads_the_inputs_one_per_line(self):
         settings = cleanup.settings_from({"BASE": "main ", "KEEP": "pr-assets/*\nbackup/*\n",
@@ -191,7 +192,7 @@ class GitTest(unittest.TestCase):
         self.run_git(self.clone, "fetch", "--quiet", "origin")
         self.run_git(self.clone, "push", "--quiet", "origin", ":refs/heads/claude/gone")
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(cleanup.delete([("claude/gone", sha)], cleanup.git_push), [])
+            self.assertEqual(cleanup.delete([("claude/gone", sha)], cleanup.git_push), ([], []))
 
     def test_an_unrelated_history_is_kept_without_stopping_the_run(self):
         self.run_git(self.clone, "checkout", "--quiet", "--orphan", "data")
@@ -200,8 +201,18 @@ class GitTest(unittest.TestCase):
         self.run_git(self.clone, "fetch", "--quiet", "origin")
         base_tree = cleanup.git("rev-parse", "refs/remotes/origin/develop^{tree}")
         with contextlib.redirect_stderr(io.StringIO()) as errors:
-            self.assertFalse(cleanup.merges_to_nothing("data", "develop", base_tree))
+            self.assertIsNone(cleanup.merges_to_nothing("data", "develop", base_tree))
         self.assertIn("Keeping data", errors.getvalue())
+
+    def test_a_branch_whose_content_check_failed_stays_whatever_the_other_rules_say(self):
+        self.run_git(self.clone, "checkout", "--quiet", "--orphan", "claude/unrelated")
+        self.commit("data.txt", "data\n")
+        self.run_git(self.clone, "push", "--quiet", "origin", "HEAD:refs/heads/claude/unrelated")
+        self.run_git(self.clone, "fetch", "--quiet", "origin")
+        sha = self.run_git(self.clone, "rev-parse", "refs/remotes/origin/claude/unrelated")
+        code, output = self.run_main("--dry-run", facts=(set(), {"claude/unrelated": sha}))
+        self.assertEqual(code, 0)
+        self.assertNotIn("claude/unrelated", output)
 
     def test_a_conflicting_branch_is_not_content_merged(self):
         self.push_branch("claude/conflict", "a.txt", "branch\n")
@@ -217,22 +228,44 @@ class GitTest(unittest.TestCase):
         self.run_git(self.clone, "push", "--quiet", "origin", "HEAD:refs/heads/claude/moved")
         with unittest.mock.patch.object(cleanup, "BATCH", 2), contextlib.redirect_stderr(io.StringIO()), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
-            failed = cleanup.delete(sorted(shas.items()), cleanup.git_push)
-        self.assertEqual(failed, [])
+            gone, failed = cleanup.delete(sorted(shas.items()), cleanup.git_push)
+        self.assertEqual((gone, failed), (["claude/a", "claude/b"], []))
         self.assertEqual(output.getvalue(), "Kept claude/moved: it moved or went since the check.\n")
         remaining = self.run_git(self.clone, "ls-remote", "--heads", "origin")
         self.assertEqual(re.findall(r"refs/heads/(\S+)", remaining), ["claude/moved", "develop"])
+
+    def test_keeps_a_branch_an_open_pull_request_started_using_since_the_check(self):
+        shas = {name: self.push_branch(name, f"{index}.txt", "x\n")
+                for index, name in enumerate(("claude/a", "claude/now-a-head", "claude/now-a-base"))}
+        self.run_git(self.clone, "fetch", "--quiet", "origin")
+        reads = []
+
+        def in_use():
+            reads.append(1)
+            return {"develop", "claude/now-a-head", "claude/now-a-base"}
+
+        with unittest.mock.patch.object(cleanup, "BATCH", 2), contextlib.redirect_stderr(io.StringIO()), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            gone, failed = cleanup.delete(sorted(shas.items()), cleanup.git_push, in_use)
+        self.assertEqual((gone, failed), (["claude/a"], []))
+        self.assertEqual(len(reads), 2, "re-read before every batch")
+        self.assertEqual(output.getvalue(), "Kept claude/now-a-base: an open pull request uses it now.\n"
+                                            "Kept claude/now-a-head: an open pull request uses it now.\n")
+        remaining = self.run_git(self.clone, "ls-remote", "--heads", "origin")
+        self.assertEqual(re.findall(r"refs/heads/(\S+)", remaining),
+                         ["claude/now-a-base", "claude/now-a-head", "develop"])
 
     def run_main(self, *arguments, facts=(set(), {})):
         environment = {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": "Sottti/Example", "KEEP": "pr-assets/*"}
         with unittest.mock.patch.dict(os.environ, environment), \
                 unittest.mock.patch.object(cleanup, "pull_request_facts", lambda _repo, _token: facts), \
+                unittest.mock.patch.object(cleanup, "open_pull_request_branches", lambda _repo, _token: facts[0]), \
                 contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
             code = cleanup.main(list(arguments))
         return code, output.getvalue()
 
     def test_a_run_deletes_only_what_its_dry_run_lists(self):
-        self.push_branch("claude/landed", "b.txt", "b\n")
+        landed = self.push_branch("claude/landed", "b.txt", "b\n")
         self.push_branch("claude/stacked-base", "s.txt", "s\n")
         self.land_on_develop("b.txt", "b\n")
         self.land_on_develop("s.txt", "s\n")
@@ -242,18 +275,78 @@ class GitTest(unittest.TestCase):
         facts = ({"develop", "claude/stacked-base"}, {})
         code, output = self.run_main("--dry-run", facts=facts)
         self.assertEqual(code, 0)
-        self.assertEqual(output, "Would delete claude/landed: merging it into develop changes nothing.\n"
+        self.assertEqual(output, f"Would delete claude/landed at {landed}: merging it into develop changes nothing.\n"
                                  "1 of 5 branches to delete.\n")
         code, output = self.run_main(facts=facts)
         self.assertEqual(code, 0)
+        self.assertEqual(output, f"Deleting claude/landed at {landed}: merging it into develop changes nothing.\n"
+                                 "1 of 5 branches deleted.\n")
         remaining = self.run_git(self.clone, "ls-remote", "--heads", "origin")
         self.assertEqual(re.findall(r"refs/heads/(\S+)", remaining),
                          ["claude/stacked-base", "develop", "pr-assets/1", "sotti/wip"])
+
+    def test_judges_against_the_latest_base_not_the_fetched_one(self):
+        # The branch's change was on develop when the clone fetched, and develop has reverted it since.
+        self.push_branch("claude/reverted", "r.txt", "r\n")
+        self.land_on_develop("r.txt", "r\n")
+        self.run_git(self.clone, "fetch", "--quiet", "origin")
+        stale_base = self.run_git(self.clone, "rev-parse", "refs/remotes/origin/develop")
+        self.run_git(self.clone, "checkout", "--quiet", "--detach", stale_base)
+        self.run_git(self.clone, "rm", "--quiet", "r.txt")
+        self.run_git(self.clone, "commit", "--quiet", "-m", "Revert r")
+        self.run_git(self.clone, "push", "--quiet", "origin", "HEAD:refs/heads/develop")
+        self.run_git(self.clone, "update-ref", "refs/remotes/origin/develop", stale_base)
+        code, output = self.run_main("--dry-run")
+        self.assertEqual(code, 0)
+        self.assertNotIn("claude/reverted", output)
 
     def test_a_missing_base_fails_before_judging_anything(self):
         with unittest.mock.patch.dict(os.environ, {"BASE": "trunk"}):
             code, _ = self.run_main("--dry-run")
         self.assertEqual(code, 1)
+
+
+class PorcelainTest(unittest.TestCase):
+    def test_reads_deleted_and_lease_held_refs_and_ignores_the_rest(self):
+        output = ("To example\n"
+                  "-\t:refs/heads/claude/a\t[deleted]\n"
+                  "-\t:refs/heads/claude/odd\u00a0name\t[deleted]\n"
+                  "!\t(delete):refs/heads/claude/moved\t[rejected] (stale info)\n"
+                  "!\t(delete):refs/heads/claude/ruled\t[remote rejected] (protected branch hook declined)\n"
+                  "Done\n")
+        self.assertEqual(cleanup.porcelain(output),
+                         ({"claude/a", "claude/odd\u00a0name"}, {"claude/moved"}))
+
+
+class ApiListTest(unittest.TestCase):
+    class Reply(io.BytesIO):
+        def __init__(self, body, link=""):
+            super().__init__(json.dumps(body).encode())
+            self.headers = {"Link": link} if link else {}
+
+    def fetch(self, replies):
+        urls = []
+
+        def urlopen(request, timeout):
+            urls.append(request.full_url)
+            return replies[request.full_url]
+
+        with unittest.mock.patch.object(cleanup.urllib.request, "urlopen", urlopen):
+            return list(cleanup.api_list("https://api.github.com/x?per_page=100", "token")), urls
+
+    def test_follows_the_next_links_to_the_last_page(self):
+        items, urls = self.fetch({
+            "https://api.github.com/x?per_page=100": self.Reply(
+                [{"n": 1}], '<https://api.github.com/x?page=2>; rel="next", <https://api.github.com/x?page=3>; rel="last"'),
+            "https://api.github.com/x?page=2": self.Reply([{"n": 2}], '<https://api.github.com/x?page=3>; rel="next"'),
+            "https://api.github.com/x?page=3": self.Reply([{"n": 3}], '<https://api.github.com/x?page=1>; rel="first"'),
+        })
+        self.assertEqual(items, [{"n": 1}, {"n": 2}, {"n": 3}])
+        self.assertEqual(len(urls), 3)
+
+    def test_a_reply_that_is_not_a_list_stops_the_run(self):
+        with self.assertRaises(RuntimeError):
+            self.fetch({"https://api.github.com/x?per_page=100": self.Reply({"message": "odd"})})
 
 
 class PullRequestFactsTest(unittest.TestCase):

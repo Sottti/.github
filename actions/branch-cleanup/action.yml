@@ -24,7 +24,7 @@ inputs:
       test/
   stale-days:
     description: Days without a commit after which a session branch goes.
-    default: '7'
+    default: '30'
   dry-run:
     description: true lists the branches it would delete and deletes none.
     default: 'false'

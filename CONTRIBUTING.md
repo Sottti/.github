@@ -125,7 +125,8 @@ branch rules from this defaults repository or from an app template.
 ### Cloud sessions
 
 Cloud agent sessions (for example Claude Code in the cloud) can push branches and land
-on `develop` with the `land` skill, and they can open, update and close pull requests.
+on `develop` with the `land` skill. They can also open, update and close pull requests,
+but must not open one unless the owner asks for it or a documented exception applies.
 Their proxy blocks deleting remote branches (through git or the API), pushing refs
 outside `refs/heads/` (such as `refs/land/*`) and posting commit statuses, so plan work
 without those. Where a repository has a scheduled branch cleanup it removes stale
@@ -143,11 +144,17 @@ rules is made once, there. It deletes a branch when:
    squashed looks;
 3. its latest pull request was closed without merging, at its current head; or
 4. it is a session branch (`claude/`, `codex/`, `test/` by default) with no
-   commit for 7 days.
+   commit for 30 days.
 
 The base, `main`, `dependabot/*`, the repository's extra keep patterns and every
-branch an open pull request uses, as head or as base, always stay. Each deletion
-leases the head it was judged at, so a branch that moved since the check stays.
+branch an open pull request uses, as head or as base, always stay. The run judges
+against the latest base, fetched just before the check, and a branch whose content
+check fails stays until the next run, whatever the other rules say. Each deletion
+leases the head it was judged at, so a branch that moved since the check stays, and
+the open pull requests are read again just before each batch of deletions, so a
+branch one started using since the check stays too. The log names each deleted
+branch's SHA: `git push origin <sha>:refs/heads/<name>` restores it, as does the
+Restore branch button on its pull request.
 
 The action first lists the branches and open pull requests through the API.
 When every branch always stays, it ends there, without a checkout. Otherwise it checks out every branch
@@ -158,7 +165,7 @@ without blobs, which needs the default credentials because the deletions push.
 | `base` | `develop` | The branch that work lands on |
 | `keep` | none | Extra patterns that always stay, one per line, such as `pr-assets/*` |
 | `session-prefixes` | `claude/`, `codex/`, `test/` | Prefixes deleted after `stale-days` without a commit |
-| `stale-days` | `7` | Days without a commit before a session branch goes |
+| `stale-days` | `30` | Days without a commit before a session branch goes |
 | `dry-run` | `false` | `true` lists what would go and deletes nothing |
 | `token` | `github.token` | Reads pull requests and pushes the deletions |
 
@@ -190,6 +197,13 @@ GITHUB_TOKEN=$(gh auth token) GITHUB_REPOSITORY=Sottti/<repository> KEEP='<keep 
 ```
 
 ## Merging
+
+Pull requests are not the default (owner, 10 December 2026): day-to-day changes land
+straight on `develop` with the `land` skill, as
+[Protected branches and landing requirements](#protected-branches-and-landing-requirements)
+says. This section covers the pull requests that still exist: Dependabot's, a
+documented repository exception such as Morylia-Dashboard-Data's readiness
+pull request, and any the owner explicitly asks for.
 
 When a pull request you opened meets every merge requirement in this guide,
 merge it yourself without asking. That means applicable local verification
