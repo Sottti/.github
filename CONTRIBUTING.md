@@ -167,7 +167,7 @@ without blobs, which needs the default credentials because the deletions push.
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `base` | `develop` | The branch that work lands on |
-| `keep` | none | Extra patterns that always stay, one per line, such as `pr-assets/*` |
+| `keep` | none | Extra patterns that always stay, one per line, such as `release/*` |
 | `stale-days` | `30` | Days without a commit before any branch that does not always stay goes |
 | `dry-run` | `false` | `true` lists what would go and deletes nothing |
 | `token` | `github.token` | Reads pull requests and pushes the deletions |
@@ -177,7 +177,7 @@ shared `schedule` slot from the [branch cleanup timetable](branch-protection/REA
 a `workflow_dispatch` whose `dry_run` defaults to `true`, its repository guard,
 `contents: write` and `pull-requests: read`, `timeout-minutes: 10`, a
 `branch-cleanup` concurrency group that does not cancel a running cleanup, and
-its own inputs, such as Web's `keep: pr-assets/*`. Pin the action
+its own inputs, if any, such as a `keep` pattern. No repository keeps one now. Pin the action
 by full commit SHA with a `# develop` comment. Dependabot's `github-actions`
 updates should propose a newer SHA; after a change to the action, check that
 they do, and otherwise bump each caller's pin by hand. The caller has no
