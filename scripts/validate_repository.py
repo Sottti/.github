@@ -13,7 +13,7 @@ REQUIRED_FILES = [
     'branch-protection/ruleset.json', '.github/workflows/ci.yml', '.github/workflows/branch-cleanup.yml',
     'actions/branch-cleanup/action.yml', 'actions/branch-cleanup/branch_cleanup.py',
 ]
-BRANCH_CLEANUP_INPUTS = {'base', 'keep', 'session-prefixes', 'stale-days', 'dry-run', 'token'}
+BRANCH_CLEANUP_INPUTS = {'base', 'keep', 'stale-days', 'dry-run', 'token'}
 
 
 def require(condition, message):

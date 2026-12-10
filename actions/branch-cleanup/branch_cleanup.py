@@ -9,11 +9,12 @@ Cloud sessions can push branches but not delete them, so their branches pile up.
 With --precheck it needs no clone: a few API calls say whether any branch could go at all, so a repository whose
 branches all stay skips the checkout and every merge check.
 
-BASE, KEEP, SESSION_PREFIXES and STALE_DAYS in the environment configure it; the action sets them from its inputs.
+BASE, KEEP and STALE_DAYS in the environment configure it; the action sets them from its inputs.
 
-A branch goes when its work is in the base, by history or by content; when its last pull request was closed
-without merging at its current head; or when it is a session branch with no commit for STALE_DAYS. The base,
-main, Dependabot's branches, the KEEP patterns and every branch an open pull request uses always stay.
+A branch goes when its work is in the base, by history or by content; when a pull request merged it at its
+current head; when its last pull request was closed without merging at its current head; or when it has had no
+commit for STALE_DAYS, merged or not. The base, Dependabot's branches, the KEEP patterns and every branch an
+open pull request uses always stay.
 """
 
 from __future__ import annotations
@@ -31,10 +32,9 @@ from dataclasses import dataclass, field
 from typing import Callable, Iterable
 
 BATCH = 50
-ALWAYS_KEEP = ("main", "dependabot/*")
-# land squashes a session's work into a new commit on the base, so these branches never look merged by history,
-# and once the base moves on most no longer merge cleanly enough for the content check either.
-DEFAULT_SESSION_PREFIXES = ("claude/", "codex/", "test/")
+ALWAYS_KEEP = ("dependabot/*",)
+# Any branch that does not always stay goes after this many days without a commit, merged or not (owner, 10 December
+# 2026).
 DEFAULT_STALE_DAYS = 30
 
 
@@ -43,7 +43,6 @@ class Settings:
     base: str = "develop"
     # fnmatch patterns over the whole branch name, so "pr-assets/*" keeps every branch under pr-assets/.
     keep: tuple[str, ...] = ()
-    session_prefixes: tuple[str, ...] = DEFAULT_SESSION_PREFIXES
     stale_days: int = DEFAULT_STALE_DAYS
     always_keep: tuple[str, ...] = field(default=ALWAYS_KEEP, repr=False)
 
@@ -51,24 +50,14 @@ class Settings:
         return name == self.base or any(fnmatch.fnmatchcase(name, pattern)
                                         for pattern in (*self.always_keep, *self.keep))
 
-    def session(self, name: str) -> bool:
-        return any(name.startswith(prefix) for prefix in self.session_prefixes)
-
 
 def settings_from(environment: dict[str, str]) -> Settings:
-    """Reads the settings the action passes. Lists are one entry per line or separated by spaces."""
-    def entries(key: str) -> tuple[str, ...] | None:
-        value = environment.get(key)
-        return None if value is None else tuple(value.split())
-
+    """Reads the settings the action passes. KEEP is one pattern per line or separated by spaces."""
     base = (environment.get("BASE") or "").strip() or "develop"
     stale = (environment.get("STALE_DAYS") or "").strip() or str(DEFAULT_STALE_DAYS)
     if not re.fullmatch(r"[1-9][0-9]*", stale):
         raise ValueError(f"STALE_DAYS must be a whole number of days above 0, not {stale!r}.")
-    prefixes = entries("SESSION_PREFIXES")
-    return Settings(base=base, keep=entries("KEEP") or (),
-                    session_prefixes=DEFAULT_SESSION_PREFIXES if prefixes is None else prefixes,
-                    stale_days=int(stale))
+    return Settings(base=base, keep=tuple((environment.get("KEEP") or "").split()), stale_days=int(stale))
 
 
 @dataclass(frozen=True)
@@ -78,6 +67,7 @@ class Branch:
     last_commit: datetime.datetime
     merged: bool = False
     content_merged: bool = False
+    pull_request_merged_at_head: bool = False
     open_pull_request: bool = False
     closed_unmerged_at_head: bool = False
 
@@ -90,10 +80,12 @@ def deletion_reason(branch: Branch, now: datetime.datetime, settings: Settings) 
         return f"already in {settings.base}"
     if branch.content_merged:
         return f"merging it into {settings.base} changes nothing"
+    if branch.pull_request_merged_at_head:
+        return "a pull request merged it at this head"
     if branch.closed_unmerged_at_head:
         return "its pull request was closed without merging"
     days = (now - branch.last_commit).total_seconds() / 86_400
-    if settings.session(branch.name) and days >= settings.stale_days:
+    if days >= settings.stale_days:
         return f"no commit for {int(days)} days"
     return None
 
@@ -122,14 +114,14 @@ def merged_branches(base: str) -> set[str]:
 def merges_to_nothing(name: str, base: str, base_tree: str) -> bool | None:
     """Whether merging the branch into the base leaves the base's tree as it is: its work is already there.
 
-    None when the check itself failed: the caller keeps that branch this run, whatever the other rules say.
+    None when the check itself failed: the caller then judges that branch by its age alone.
     """
     result = subprocess.run(["git", "merge-tree", "--write-tree", "--no-messages", f"refs/remotes/origin/{base}",
                              f"refs/remotes/origin/{name}"], capture_output=True, text=True)
     # Exit 1 is a conflict, which proves nothing. Anything else, such as unrelated histories or a failed lazy blob
-    # fetch, keeps this one branch rather than stopping every later deletion.
+    # fetch, leaves this one branch to the age rule rather than stopping every later deletion.
     if result.returncode not in (0, 1):
-        print(f"Keeping {name}: git merge-tree failed: {result.stderr.strip()}", file=sys.stderr)
+        print(f"No content check for {name}: git merge-tree failed: {result.stderr.strip()}", file=sys.stderr)
         return None
     return result.returncode == 0 and result.stdout.split("\n", 1)[0].strip() == base_tree
 
@@ -176,8 +168,13 @@ def candidates(names: Iterable[str], settings: Settings, open_names: set[str]) -
     return [name for name in names if not settings.kept(name) and name not in open_names]
 
 
-def pull_request_facts(repository: str, token: str) -> tuple[set[str], dict[str, str]]:
-    """The branches an open pull request uses, and for each other branch the head of its latest closed, unmerged one.
+def pull_request_facts(repository: str, token: str,
+                       base: str) -> tuple[set[str], dict[str, str], set[tuple[str, str]]]:
+    """The branches an open pull request uses; for each other branch the head of its latest closed, unmerged one;
+    and every branch and head a pull request merged into the base.
+
+    A squash or rebase merge puts new commits on the base, so the branch never looks merged by history, and once the
+    base moves on it rarely merges cleanly enough for the content check either. A merged head is the work that landed.
 
     Only this repository's own branches count: a fork's branch of the same name is not ours to judge. An open pull
     request's base stays too, because deleting it closes that pull request instead of retargeting it.
@@ -185,14 +182,17 @@ def pull_request_facts(repository: str, token: str) -> tuple[set[str], dict[str,
     own = lambda pull: (pull["head"].get("repo") or {}).get("full_name") == repository  # noqa: E731
     open_names = open_pull_request_branches(repository, token)
     abandoned: dict[str, tuple[str, str]] = {}
+    merged_heads: set[tuple[str, str]] = set()
     for pull in pull_requests(repository, token, "closed"):
         if not own(pull):
             continue
         ref, closed_at = pull["head"]["ref"], pull["closed_at"] or ""
+        if pull["merged_at"] and pull["base"]["ref"] == base:
+            merged_heads.add((ref, pull["head"]["sha"]))
         latest = abandoned.get(ref)
         if latest is None or closed_at > latest[0]:
             abandoned[ref] = (closed_at, "" if pull["merged_at"] else pull["head"]["sha"])
-    return open_names, {ref: sha for ref, (_, sha) in abandoned.items() if sha}
+    return open_names, {ref: sha for ref, (_, sha) in abandoned.items() if sha}, merged_heads
 
 
 def delete(names_and_shas: list[tuple[str, str]], push: Callable[[list[str]], str],
@@ -292,7 +292,7 @@ def main(argv: list[str]) -> int:
     if refresh.returncode != 0:
         print(f"Could not fetch the latest {settings.base}: {refresh.stderr.strip()}", file=sys.stderr)
         return 1
-    open_names, abandoned = pull_request_facts(repository, token)
+    open_names, abandoned, merged_heads = pull_request_facts(repository, token, settings.base)
     merged = merged_branches(settings.base)
     base_tree = git("rev-parse", f"refs/remotes/origin/{settings.base}^{{tree}}")
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -301,12 +301,14 @@ def main(argv: list[str]) -> int:
     for name, sha, last_commit in branches:
         protected = settings.kept(name) or name in open_names
         # The content check is the slow one, so it runs only where its answer could matter.
-        content_merged = not protected and name not in merged and merges_to_nothing(name, settings.base, base_tree)
-        if content_merged is None:
-            continue
+        content_merged = (not protected and name not in merged and (name, sha) not in merged_heads
+                          and merges_to_nothing(name, settings.base, base_tree))
+        # A failed check proves nothing about the branch's content, so only its age can still judge it.
+        checked = content_merged is not None
         branch = Branch(
-            name=name, sha=sha, last_commit=last_commit, merged=name in merged, content_merged=content_merged,
-            open_pull_request=name in open_names, closed_unmerged_at_head=abandoned.get(name) == sha)
+            name=name, sha=sha, last_commit=last_commit, merged=name in merged, content_merged=bool(content_merged),
+            pull_request_merged_at_head=(name, sha) in merged_heads,
+            open_pull_request=name in open_names, closed_unmerged_at_head=checked and abandoned.get(name) == sha)
         reason = deletion_reason(branch, now, settings)
         if reason:
             # The SHA restores the branch if it should not have gone: git push origin <sha>:refs/heads/<name>.
