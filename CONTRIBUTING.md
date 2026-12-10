@@ -132,6 +132,61 @@ without those. Where a repository has a scheduled branch cleanup it removes stal
 branches; elsewhere, list leftover branches for the owner to delete. Work in the cloud
 whenever a cloud route exists. Use the owner's Mac only when it is the only option.
 
+### Branch cleanup
+
+Every active repository runs the shared
+[Branch cleanup action](actions/branch-cleanup/action.yml) weekly. A fix to the
+rules is made once, there. It deletes a branch when:
+
+1. its head is already in the base branch;
+2. merging it into the base changes nothing, which is how a branch that `land`
+   squashed looks;
+3. its latest pull request was closed without merging, at its current head; or
+4. it is a session branch (`claude/`, `codex/`, `test/` by default) with no
+   commit for 7 days.
+
+The base, `main`, `dependabot/*`, the repository's extra keep patterns and every
+branch an open pull request uses, as head or as base, always stay. Each deletion
+leases the head it was judged at, so a branch that moved since the check stays.
+
+The action first lists the branches and open pull requests through the API.
+When every branch always stays, it ends there, without a checkout. Otherwise it checks out every branch
+without blobs, which needs the default credentials because the deletions push.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `base` | `develop` | The branch that work lands on |
+| `keep` | none | Extra patterns that always stay, one per line, such as `pr-assets/*` |
+| `session-prefixes` | `claude/`, `codex/`, `test/` | Prefixes deleted after `stale-days` without a commit |
+| `stale-days` | `7` | Days without a commit before a session branch goes |
+| `dry-run` | `false` | `true` lists what would go and deletes nothing |
+| `token` | `github.token` | Reads pull requests and pushes the deletions |
+
+Each repository keeps a short caller workflow with what cannot be shared: its
+`schedule` slot from the [branch cleanup timetable](branch-protection/README.md#branch-cleanup-timetable),
+a `workflow_dispatch` whose `dry_run` defaults to `true`, its repository guard,
+`contents: write` and `pull-requests: read`, `timeout-minutes: 10`, a
+`branch-cleanup` concurrency group that does not cancel a running cleanup, and
+its own inputs, such as Web's `keep: pr-assets/*`. Pin the action
+by full commit SHA with a `# develop` comment; Dependabot's `github-actions`
+updates propose the new SHA. The caller has no checkout step of its own.
+
+```yaml
+      - uses: Sottti/.github/actions/branch-cleanup@<full SHA> # develop
+        with:
+          dry-run: ${{ inputs.dry_run || false }}
+```
+
+Before the first scheduled run in a new repository, run the script locally as a
+dry run in a fresh clone, with the same inputs as environment variables (`BASE`,
+`KEEP`, `SESSION_PREFIXES`, `STALE_DAYS`), and check its list:
+
+```sh
+git clone --filter=blob:none https://github.com/Sottti/<repository> && cd <repository>
+GITHUB_TOKEN=$(gh auth token) GITHUB_REPOSITORY=Sottti/<repository> KEEP='<keep patterns>' \
+  python3 <.github checkout>/actions/branch-cleanup/branch_cleanup.py --dry-run
+```
+
 ## Merging
 
 When a pull request you opened meets every merge requirement in this guide,

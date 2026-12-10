@@ -90,3 +90,12 @@ the weekly validation timetable, the approved PR-validation exceptions and
 the setup step for new repositories.
 Rulesets and workflows are repository settings and files; GitHub does not
 inherit them from this defaults repository.
+
+## Shared branch cleanup
+
+[actions/branch-cleanup](actions/branch-cleanup/action.yml) is a composite
+action that every active repository calls weekly to delete merged, abandoned
+and stale branches. [CONTRIBUTING.md](CONTRIBUTING.md#branch-cleanup) describes
+its rules, inputs and caller workflow, and the
+[branch cleanup timetable](branch-protection/README.md#branch-cleanup-timetable)
+lists each repository's slot.

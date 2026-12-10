@@ -1,0 +1,71 @@
+name: Branch cleanup
+description: >-
+  Deletes the remote branches whose work is in the base branch, whose pull request was closed without
+  merging, or that are session branches with no recent commit. It checks out the repository itself, and
+  only when some branch could go.
+
+inputs:
+  base:
+    description: The branch that work lands on. It always stays.
+    default: develop
+  keep:
+    description: >-
+      Extra branches that always stay, as patterns over the whole name, one per line (pr-assets/* keeps
+      every branch under pr-assets/). main, dependabot/* and every branch an open pull request uses always
+      stay.
+    default: ''
+  session-prefixes:
+    description: >-
+      Branch name prefixes, one per line, that are deleted once they have no commit for stale-days. Empty
+      turns the age rule off.
+    default: |
+      claude/
+      codex/
+      test/
+  stale-days:
+    description: Days without a commit after which a session branch goes.
+    default: '7'
+  dry-run:
+    description: true lists the branches it would delete and deletes none.
+    default: 'false'
+  token:
+    description: A token that can read pull requests and push branch deletions.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    # The inputs reach the script through the environment, never inside a command, so no branch name or input
+    # value is read as shell.
+    - name: Look for branches that could go
+      id: precheck
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        BASE: ${{ inputs.base }}
+        KEEP: ${{ inputs.keep }}
+        SESSION_PREFIXES: ${{ inputs.session-prefixes }}
+        STALE_DAYS: ${{ inputs.stale-days }}
+      run: python3 "$GITHUB_ACTION_PATH/branch_cleanup.py" --precheck | tee -a "$GITHUB_STEP_SUMMARY"
+
+    # Every branch, without blobs: the content check fetches the few a merge needs, and the deletions push with
+    # these credentials.
+    - name: Check out every branch
+      if: steps.precheck.outputs.needed == 'true'
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        token: ${{ inputs.token }}
+        fetch-depth: 0
+        filter: blob:none
+
+    - name: Delete merged and stale branches
+      if: steps.precheck.outputs.needed == 'true'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        BASE: ${{ inputs.base }}
+        KEEP: ${{ inputs.keep }}
+        SESSION_PREFIXES: ${{ inputs.session-prefixes }}
+        STALE_DAYS: ${{ inputs.stale-days }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: python3 "$GITHUB_ACTION_PATH/branch_cleanup.py" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -8,7 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from validate_repository import REQUIRED_FILES, validate_tree, validate_workflow, parse_yaml
+from validate_repository import REQUIRED_FILES, validate_action, validate_tree, validate_workflow, parse_yaml
 
 
 class RepositoryValidationTest(unittest.TestCase):
@@ -142,6 +142,38 @@ class RepositoryValidationTest(unittest.TestCase):
             path.write_text(json.dumps(policy))
             with self.subTest(kind=kind), self.assertRaises(ValueError):
                 validate_tree(self.root)
+
+    def action(self):
+        return parse_yaml((self.root / 'actions/branch-cleanup/action.yml').read_text(), 'action.yml')
+
+    def test_branch_cleanup_actions_are_pinned_by_full_sha(self):
+        for reference in ('actions/checkout@v7', 'actions/checkout@develop', 'actions/checkout@3d3c42e'):
+            action = self.action()
+            next(step for step in action['runs']['steps'] if 'uses' in step)['uses'] = reference
+            with self.subTest(reference=reference), self.assertRaisesRegex(ValueError, 'full commit SHA'):
+                validate_action(action)
+
+    def test_branch_cleanup_commands_never_expand_inputs_inline(self):
+        action = self.action()
+        step = next(step for step in action['runs']['steps'] if 'run' in step)
+        step['run'] = 'echo "${{ inputs.keep }}"'
+        with self.assertRaisesRegex(ValueError, 'through env'):
+            validate_action(action)
+
+    def test_branch_cleanup_keeps_its_precheck_and_failures(self):
+        for change in ('no-precheck', 'hide-failure', 'other-runtime', 'new-input'):
+            action = self.action()
+            steps = action['runs']['steps']
+            if change == 'no-precheck':
+                steps.pop(0)
+            elif change == 'hide-failure':
+                steps[-1]['continue-on-error'] = True
+            elif change == 'other-runtime':
+                action['runs']['using'] = 'node24'
+            else:
+                action['inputs']['branches'] = {'default': ''}
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate_action(action)
 
 
 if __name__ == '__main__':

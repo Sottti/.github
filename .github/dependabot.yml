@@ -2,7 +2,10 @@ version: 2
 
 updates:
   - package-ecosystem: "github-actions"
-    directory: "/"
+    # The shared actions pin their own actions too.
+    directories:
+      - "/"
+      - "/actions/*"
     schedule:
       interval: "monthly"
       time: "03:17"

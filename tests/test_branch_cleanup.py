@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Tests for the shared branch cleanup script."""
+
+from __future__ import annotations
+
+import contextlib
+import datetime
+import io
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "actions" / "branch-cleanup"))
+
+import branch_cleanup as cleanup  # noqa: E402
+
+NOW = datetime.datetime(2026, 12, 10, 12, 0, tzinfo=datetime.timezone.utc)
+DEFAULT = cleanup.Settings()
+
+
+def branch(name: str, days: float = 0, **facts: bool) -> cleanup.Branch:
+    return cleanup.Branch(name=name, sha="0" * 40, last_commit=NOW - datetime.timedelta(days=days), **facts)
+
+
+class DeletionReasonTest(unittest.TestCase):
+    def test_keeps_the_base_main_and_dependabot_branches_whatever_their_state(self):
+        for name in ("develop", "main", "dependabot/gradle/foo-1.2"):
+            with self.subTest(name=name):
+                self.assertIsNone(cleanup.deletion_reason(
+                    branch(name, days=400, merged=True, content_merged=True, closed_unmerged_at_head=True), NOW, DEFAULT))
+
+    def test_keeps_a_branch_with_an_open_pull_request_whatever_its_state(self):
+        self.assertIsNone(cleanup.deletion_reason(
+            branch("claude/x", days=400, merged=True, open_pull_request=True), NOW, DEFAULT))
+
+    def test_deletes_a_branch_already_in_develop(self):
+        self.assertEqual(cleanup.deletion_reason(branch("sotti/x", merged=True), NOW, DEFAULT), "already in develop")
+
+    def test_deletes_a_branch_whose_merge_changes_nothing(self):
+        self.assertEqual(cleanup.deletion_reason(branch("sotti/x", content_merged=True), NOW, DEFAULT),
+                         "merging it into develop changes nothing")
+
+    def test_deletes_a_branch_whose_pull_request_was_closed_without_merging(self):
+        self.assertEqual(cleanup.deletion_reason(branch("fix/x", closed_unmerged_at_head=True), NOW, DEFAULT),
+                         "its pull request was closed without merging")
+
+    def test_deletes_session_branches_once_stale(self):
+        for prefix in ("claude/", "codex/", "test/"):
+            with self.subTest(prefix=prefix):
+                self.assertIsNone(cleanup.deletion_reason(branch(prefix + "x", days=6.9), NOW, DEFAULT))
+                self.assertEqual(cleanup.deletion_reason(branch(prefix + "x", days=7), NOW, DEFAULT), "no commit for 7 days")
+
+    def test_never_deletes_other_unmerged_branches_for_age(self):
+        for name in ("sotti/x", "fix/x", "feature/claude/x"):
+            with self.subTest(name=name):
+                self.assertIsNone(cleanup.deletion_reason(branch(name, days=400), NOW, DEFAULT))
+
+
+class SettingsTest(unittest.TestCase):
+    def test_defaults_match_the_documented_inputs(self):
+        settings = cleanup.settings_from({})
+        self.assertEqual(settings, cleanup.Settings(base="develop", keep=(),
+                                                    session_prefixes=("claude/", "codex/", "test/"), stale_days=7))
+
+    def test_reads_the_inputs_one_per_line(self):
+        settings = cleanup.settings_from({"BASE": "main ", "KEEP": "pr-assets/*\nbackup/*\n",
+                                          "SESSION_PREFIXES": "agent/\n", "STALE_DAYS": "14"})
+        self.assertEqual(settings, cleanup.Settings(base="main", keep=("pr-assets/*", "backup/*"),
+                                                    session_prefixes=("agent/",), stale_days=14))
+
+    def test_an_empty_session_prefix_list_turns_off_the_age_rule(self):
+        settings = cleanup.settings_from({"SESSION_PREFIXES": ""})
+        self.assertIsNone(cleanup.deletion_reason(branch("claude/x", days=400), NOW, settings))
+
+    def test_rejects_a_stale_days_that_is_not_a_positive_whole_number(self):
+        for value in ("0", "-1", "7.5", "seven"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                cleanup.settings_from({"STALE_DAYS": value})
+
+    def test_a_custom_base_and_keep_pattern_always_stay(self):
+        settings = cleanup.Settings(base="trunk", keep=("pr-assets/*",))
+        for name in ("trunk", "main", "pr-assets/42", "dependabot/npm/x"):
+            with self.subTest(name=name):
+                self.assertIsNone(cleanup.deletion_reason(branch(name, days=400, merged=True), NOW, settings))
+        self.assertEqual(cleanup.deletion_reason(branch("develop", merged=True), NOW, settings), "already in trunk")
+        self.assertEqual(cleanup.deletion_reason(branch("pr-assets", merged=True), NOW, settings), "already in trunk")
+
+    def test_keep_patterns_match_the_whole_name(self):
+        settings = cleanup.Settings(keep=("pr-assets/*",))
+        self.assertFalse(settings.kept("old/pr-assets/1"))
+        self.assertTrue(settings.kept("pr-assets/a/b"))
+
+
+class PrecheckTest(unittest.TestCase):
+    def run_precheck(self, names, environment=None, open_names=frozenset()):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        output = Path(directory.name) / "output"
+        environment = {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": "Sottti/Example",
+                       "GITHUB_OUTPUT": str(output), **(environment or {})}
+        with unittest.mock.patch.dict(os.environ, environment, clear=True), \
+                unittest.mock.patch.object(cleanup, "branch_names", lambda _repo, _token: iter(names)), \
+                unittest.mock.patch.object(cleanup, "open_pull_request_branches",
+                                           lambda _repo, _token: set(open_names)), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(cleanup.main(["--precheck"]), 0)
+        return output.read_text(), printed.getvalue()
+
+    def test_nothing_to_clean_when_every_branch_always_stays(self):
+        written, printed = self.run_precheck(["develop", "main", "dependabot/npm/x", "pr-assets/1"],
+                                             {"KEEP": "pr-assets/*"})
+        self.assertEqual(written, "needed=false\n")
+        self.assertEqual(printed, "Nothing to clean: all 4 branches always stay.\n")
+
+    def test_branches_of_open_pull_requests_need_no_check(self):
+        written, _ = self.run_precheck(["develop", "claude/head", "stack/base"],
+                                       open_names={"develop", "claude/head", "stack/base"})
+        self.assertEqual(written, "needed=false\n")
+
+    def test_any_other_branch_needs_the_full_check(self):
+        written, printed = self.run_precheck(["develop", "claude/x", "feature/y"])
+        self.assertEqual(written, "needed=true\n")
+        self.assertEqual(printed, "2 of 3 branches to check.\n")
+
+
+class GitTest(unittest.TestCase):
+    """Runs the git parts against a real bare remote and a clone of it."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.remote, self.clone = root / "remote.git", root / "clone"
+        environment = {"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
+                       "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com",
+                       "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        patcher = unittest.mock.patch.dict(os.environ, environment)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.run_git(root, "init", "--quiet", "--bare", "--initial-branch=develop", str(self.remote))
+        self.run_git(root, "clone", "--quiet", str(self.remote), str(self.clone))
+        self.commit("a.txt", "a\n")
+        self.run_git(self.clone, "push", "--quiet", "origin", "HEAD:develop")
+        previous = Path.cwd()
+        os.chdir(self.clone)
+        self.addCleanup(os.chdir, previous)
+
+    @staticmethod
+    def run_git(directory: Path, *args: str) -> str:
+        return subprocess.run(["git", "-C", str(directory), *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def commit(self, path: str, text: str, message: str = "Change") -> str:
+        (self.clone / path).write_text(text)
+        self.run_git(self.clone, "add", path)
+        self.run_git(self.clone, "commit", "--quiet", "-m", message)
+        return self.run_git(self.clone, "rev-parse", "HEAD")
+
+    def push_branch(self, name: str, path: str, text: str) -> str:
+        self.run_git(self.clone, "checkout", "--quiet", "-B", name, "origin/develop")
+        sha = self.commit(path, text)
+        self.run_git(self.clone, "push", "--quiet", "origin", f"HEAD:refs/heads/{name}")
+        return sha
+
+    def land_on_develop(self, path: str, text: str) -> None:
+        """Squash-lands a change onto develop as a new commit, as land does."""
+        self.run_git(self.clone, "checkout", "--quiet", "-B", "develop", "origin/develop")
+        self.commit(path, text, message="Squashed")
+        self.run_git(self.clone, "push", "--quiet", "origin", "HEAD:develop")
+        self.run_git(self.clone, "fetch", "--quiet", "origin")
+
+    def test_reads_history_merges_and_content_merges(self):
+        self.run_git(self.clone, "push", "--quiet", "origin", "origin/develop:refs/heads/claude/merged")
+        self.push_branch("claude/landed", "b.txt", "b\n")
+        self.push_branch("claude/open", "c.txt", "c\n")
+        self.land_on_develop("b.txt", "b\n")
+        self.assertEqual(cleanup.merged_branches("develop"), {"develop", "claude/merged"})
+        base_tree = cleanup.git("rev-parse", "refs/remotes/origin/develop^{tree}")
+        self.assertTrue(cleanup.merges_to_nothing("claude/landed", "develop", base_tree))
+        self.assertFalse(cleanup.merges_to_nothing("claude/open", "develop", base_tree))
+        names = {name for name, _, _ in cleanup.remote_branches()}
+        self.assertEqual(names, {"develop", "claude/merged", "claude/landed", "claude/open"})
+
+    def test_a_branch_deleted_since_the_fetch_is_not_a_failure(self):
+        sha = self.push_branch("claude/gone", "g.txt", "g\n")
+        self.run_git(self.clone, "fetch", "--quiet", "origin")
+        self.run_git(self.clone, "push", "--quiet", "origin", ":refs/heads/claude/gone")
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cleanup.delete([("claude/gone", sha)], cleanup.git_push), [])
+
+    def test_an_unrelated_history_is_kept_without_stopping_the_run(self):
+        self.run_git(self.clone, "checkout", "--quiet", "--orphan", "data")
+        self.commit("data.txt", "data\n")
+        self.run_git(self.clone, "push", "--quiet", "origin", "HEAD:refs/heads/data")
+        self.run_git(self.clone, "fetch", "--quiet", "origin")
+        base_tree = cleanup.git("rev-parse", "refs/remotes/origin/develop^{tree}")
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertFalse(cleanup.merges_to_nothing("data", "develop", base_tree))
+        self.assertIn("Keeping data", errors.getvalue())
+
+    def test_a_conflicting_branch_is_not_content_merged(self):
+        self.push_branch("claude/conflict", "a.txt", "branch\n")
+        self.land_on_develop("a.txt", "develop\n")
+        base_tree = cleanup.git("rev-parse", "refs/remotes/origin/develop^{tree}")
+        self.assertFalse(cleanup.merges_to_nothing("claude/conflict", "develop", base_tree))
+
+    def test_deletes_in_batches_and_keeps_a_branch_pushed_to_since_the_fetch(self):
+        shas = {name: self.push_branch(name, f"{index}.txt", "x\n")
+                for index, name in enumerate(("claude/a", "claude/b", "claude/moved"))}
+        self.run_git(self.clone, "fetch", "--quiet", "origin")
+        self.commit("later.txt", "later\n")
+        self.run_git(self.clone, "push", "--quiet", "origin", "HEAD:refs/heads/claude/moved")
+        with unittest.mock.patch.object(cleanup, "BATCH", 2), contextlib.redirect_stderr(io.StringIO()), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            failed = cleanup.delete(sorted(shas.items()), cleanup.git_push)
+        self.assertEqual(failed, [])
+        self.assertEqual(output.getvalue(), "Kept claude/moved: it moved or went since the check.\n")
+        remaining = self.run_git(self.clone, "ls-remote", "--heads", "origin")
+        self.assertEqual(re.findall(r"refs/heads/(\S+)", remaining), ["claude/moved", "develop"])
+
+    def run_main(self, *arguments, facts=(set(), {})):
+        environment = {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": "Sottti/Example", "KEEP": "pr-assets/*"}
+        with unittest.mock.patch.dict(os.environ, environment), \
+                unittest.mock.patch.object(cleanup, "pull_request_facts", lambda _repo, _token: facts), \
+                contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
+            code = cleanup.main(list(arguments))
+        return code, output.getvalue()
+
+    def test_a_run_deletes_only_what_its_dry_run_lists(self):
+        self.push_branch("claude/landed", "b.txt", "b\n")
+        self.push_branch("claude/stacked-base", "s.txt", "s\n")
+        self.land_on_develop("b.txt", "b\n")
+        self.land_on_develop("s.txt", "s\n")
+        self.run_git(self.clone, "push", "--quiet", "origin", "origin/develop:refs/heads/pr-assets/1")
+        self.push_branch("sotti/wip", "w.txt", "w\n")
+        self.run_git(self.clone, "fetch", "--quiet", "origin")
+        facts = ({"develop", "claude/stacked-base"}, {})
+        code, output = self.run_main("--dry-run", facts=facts)
+        self.assertEqual(code, 0)
+        self.assertEqual(output, "Would delete claude/landed: merging it into develop changes nothing.\n"
+                                 "1 of 5 branches to delete.\n")
+        code, output = self.run_main(facts=facts)
+        self.assertEqual(code, 0)
+        remaining = self.run_git(self.clone, "ls-remote", "--heads", "origin")
+        self.assertEqual(re.findall(r"refs/heads/(\S+)", remaining),
+                         ["claude/stacked-base", "develop", "pr-assets/1", "sotti/wip"])
+
+    def test_a_missing_base_fails_before_judging_anything(self):
+        with unittest.mock.patch.dict(os.environ, {"BASE": "trunk"}):
+            code, _ = self.run_main("--dry-run")
+        self.assertEqual(code, 1)
+
+
+class PullRequestFactsTest(unittest.TestCase):
+    def test_reads_open_heads_and_bases_and_the_head_of_the_latest_closed_unmerged_pull_request(self):
+        def pull(ref, closed_at=None, merged=False, sha="1", repo="Sottti/Example", base="develop"):
+            return {"head": {"ref": ref, "sha": sha, "repo": {"full_name": repo} if repo else None},
+                    "base": {"ref": base},
+                    "closed_at": closed_at, "merged_at": closed_at if merged else None}
+
+        pulls = {
+            "open": [pull("claude/open"), pull("fork", repo="someone/Example"),
+                     pull("claude/stacked", base="claude/base")],
+            "closed": [pull("claude/abandoned", "2026-12-01", sha="a"),
+                       pull("claude/reopened-and-merged", "2026-11-01", sha="b"),
+                       pull("claude/reopened-and-merged", "2026-12-01", merged=True, sha="c"),
+                       pull("claude/fork-closed", "2026-12-01", repo=None)],
+        }
+        with unittest.mock.patch.object(cleanup, "pull_requests", lambda _repo, _token, state: pulls[state]):
+            self.assertEqual(cleanup.open_pull_request_branches("Sottti/Example", "token"),
+                             {"develop", "claude/open", "claude/stacked", "claude/base"})
+            open_names, abandoned = cleanup.pull_request_facts("Sottti/Example", "token")
+        self.assertEqual(open_names, {"develop", "claude/open", "claude/stacked", "claude/base"})
+        self.assertEqual(abandoned, {"claude/abandoned": "a"})

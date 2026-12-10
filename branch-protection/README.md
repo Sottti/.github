@@ -32,9 +32,7 @@ do not inherit this execution policy from the shared templates.
 `Sottti/Web` has an owner-approved deploy exception (19 November and 10 December
 2026): each push to `develop` runs its readiness check (`tools/readiness_check.sh lite`)
 and then deploys to Firebase; a failed check stops the deploy. Its weekly run calls
-readiness full. It adds no required status check. Web also runs a scheduled branch
-cleanup on the 1st and 15th of each month (owner, 10 December 2026), because cloud
-sessions cannot delete the branches they push.
+readiness full. It adds no required status check.
 
 Do not require CI status checks on protected branches: weekly results do not
 validate each PR. Remove overlapping CI requirements from every effective
@@ -131,6 +129,31 @@ recreate it or restore its cancelled CI plan.
 These are approved target slots, not claims that downstream rollouts or
 scheduled runs have completed. Each repository has its own implementation issue
 linked from [shared policy #13](https://github.com/Sottti/.github/issues/13).
+
+## Branch cleanup timetable
+
+Cloud sessions can push branches but cannot delete them, so every active
+repository runs the shared [branch cleanup](../CONTRIBUTING.md#branch-cleanup)
+once a week, outside the validation timetable above and in addition to its
+validation policy (owner, 10 December 2026). This includes the PR-and-manual
+repositories. Each run is one short job, and a repository with nothing to clean
+ends after one API call, without a checkout. The slots are staggered so they
+never queue behind each other or behind the Monday 00:38 validation.
+
+| Repository | Day | Local time |
+| --- | --- | --- |
+| Web | Sunday | 03:30 |
+| Morylia-Dashboard | Sunday | 03:34 |
+| Morylia-Dashboard-Data | Sunday | 03:36 |
+| Agent-Workflows | Sunday | 03:42 |
+| Android-Interview-Practice | Sunday | 03:44 |
+| .github | Sunday | 03:46 |
+| Android-App-Template | Sunday | 03:48 |
+| RollerCoasters | Sunday | 03:52 |
+| Morylia | Monday | 03:38 |
+
+Repositories marked **No automation** above, and other historical
+repositories, have no cleanup.
 
 ## This repository: PR validation and manual recovery
 

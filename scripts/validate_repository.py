@@ -11,7 +11,9 @@ REQUIRED_FILES = [
     '.github/ISSUE_TEMPLATE/bug_report.md', '.github/ISSUE_TEMPLATE/task.md',
     '.github/ISSUE_TEMPLATE/config.yml', 'branch-protection/README.md',
     'branch-protection/ruleset.json', '.github/workflows/ci.yml',
+    'actions/branch-cleanup/action.yml', 'actions/branch-cleanup/branch_cleanup.py',
 ]
+BRANCH_CLEANUP_INPUTS = {'base', 'keep', 'session-prefixes', 'stale-days', 'dry-run', 'token'}
 
 
 def require(condition, message):
@@ -89,6 +91,30 @@ def validate_workflow(workflow):
             'Do not hide validation failures')
 
 
+def validate_action(action):
+    """Every repository runs the shared branch cleanup with write access, so keep it small and closed."""
+    require(set(action.get('inputs', {})) == BRANCH_CLEANUP_INPUTS,
+            'Change the branch cleanup inputs together with the CONTRIBUTING.md table')
+    runs = action.get('runs', {})
+    require(runs.get('using') == 'composite', 'The branch cleanup is a composite action')
+    steps = runs.get('steps', [])
+    require(isinstance(steps, list) and steps, 'Expected branch cleanup steps')
+    for step in steps:
+        require(not step.get('continue-on-error'), 'Do not hide branch cleanup failures')
+        if 'uses' in step:
+            require(re.fullmatch(r'[\w.-]+/[\w./-]+@[0-9a-f]{40}', str(step['uses'])) is not None,
+                    'Pin every action the branch cleanup uses by full commit SHA: ' + str(step['uses']))
+        else:
+            command = str(step.get('run', ''))
+            require(step.get('shell') == 'bash' and command,
+                    'Each branch cleanup command runs in bash')
+            require('${{' not in command,
+                    'Pass inputs to branch cleanup commands through env, never inside the command')
+    commands = [str(step.get('run', '')) for step in steps]
+    require(any('"$GITHUB_ACTION_PATH/branch_cleanup.py" --precheck' in command for command in commands),
+            'Keep the branch cleanup precheck, which skips repositories with nothing to clean')
+
+
 def validate_tree(root):
     root = Path(root)
     for name in REQUIRED_FILES:
@@ -107,8 +133,9 @@ def validate_tree(root):
     require(workflows == ['.github/workflows/ci.yml'],
             'Unexpected workflow: audit every automatic or reusable caller before adding coverage')
     validate_workflow(parse_yaml((root / '.github/workflows/ci.yml').read_text(), 'ci.yml'))
+    validate_action(parse_yaml((root / 'actions/branch-cleanup/action.yml').read_text(), 'action.yml'))
 
 
 if __name__ == '__main__':
     validate_tree(Path(__file__).resolve().parents[1])
-    print('Shared files, PR/manual workflow and branch policy are valid')
+    print('Shared files, PR/manual workflow, branch cleanup action and branch policy are valid')
