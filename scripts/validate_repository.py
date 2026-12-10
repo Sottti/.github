@@ -10,7 +10,7 @@ REQUIRED_FILES = [
     'README.md', 'CONTRIBUTING.md', 'AGENTS.md', 'CLAUDE.md', '.github/pull_request_template.md',
     '.github/ISSUE_TEMPLATE/bug_report.md', '.github/ISSUE_TEMPLATE/task.md',
     '.github/ISSUE_TEMPLATE/config.yml', 'branch-protection/README.md',
-    'branch-protection/ruleset.json', '.github/workflows/ci.yml',
+    'branch-protection/ruleset.json', '.github/workflows/ci.yml', '.github/workflows/branch-cleanup.yml',
     'actions/branch-cleanup/action.yml', 'actions/branch-cleanup/branch_cleanup.py',
 ]
 BRANCH_CLEANUP_INPUTS = {'base', 'keep', 'session-prefixes', 'stale-days', 'dry-run', 'token'}
@@ -115,6 +115,31 @@ def validate_action(action):
             'Keep the branch cleanup precheck, which skips repositories with nothing to clean')
 
 
+CLEANUP_JOB = "github.repository == 'Sottti/.github' && github.ref == 'refs/heads/develop'"
+
+
+def validate_cleanup_workflow(workflow):
+    """The weekly branch cleanup is the one scheduled workflow, and it runs no validation."""
+    events = workflow.get('on') or {}
+    require(set(events) == {'schedule', 'workflow_dispatch'},
+            'Branch cleanup runs only on its weekly schedule or by hand')
+    require(events['schedule'] == [{'cron': '46 3 * * 0', 'timezone': 'Europe/Madrid'}],
+            'Keep the branch cleanup in its timetable slot')
+    dispatch = events.get('workflow_dispatch') or {}
+    require(dispatch.get('inputs', {}).get('dry_run', {}).get('default') is True,
+            'A manual branch cleanup is a dry run by default')
+    require(workflow.get('permissions') == {}, 'Branch cleanup grants access only to its job')
+    require(set(workflow.get('jobs', {})) == {'cleanup'}, 'Expected one branch cleanup job')
+    job = workflow['jobs']['cleanup']
+    require(job.get('if') == CLEANUP_JOB, 'Run the branch cleanup only on trusted develop here')
+    require(job.get('permissions') == {'contents': 'write', 'pull-requests': 'read'},
+            'Branch cleanup needs only contents write and pull requests read')
+    steps = job.get('steps', [])
+    require(len(steps) == 1 and re.fullmatch(r'Sottti/\.github/actions/branch-cleanup@[0-9a-f]{40}',
+                                             str(steps[0].get('uses', ''))) is not None,
+            'Branch cleanup calls only the shared action, pinned by full commit SHA')
+
+
 def validate_tree(root):
     root = Path(root)
     for name in REQUIRED_FILES:
@@ -130,9 +155,11 @@ def validate_tree(root):
     workflows = sorted(path.relative_to(root).as_posix()
                        for path in (root / '.github/workflows').rglob('*')
                        if path.is_file() and path.suffix in ('.yml', '.yaml'))
-    require(workflows == ['.github/workflows/ci.yml'],
+    require(workflows == ['.github/workflows/branch-cleanup.yml', '.github/workflows/ci.yml'],
             'Unexpected workflow: audit every automatic or reusable caller before adding coverage')
     validate_workflow(parse_yaml((root / '.github/workflows/ci.yml').read_text(), 'ci.yml'))
+    validate_cleanup_workflow(parse_yaml((root / '.github/workflows/branch-cleanup.yml').read_text(),
+                                         'branch-cleanup.yml'))
     validate_action(parse_yaml((root / 'actions/branch-cleanup/action.yml').read_text(), 'action.yml'))
 
 

@@ -168,8 +168,10 @@ a `workflow_dispatch` whose `dry_run` defaults to `true`, its repository guard,
 `contents: write` and `pull-requests: read`, `timeout-minutes: 10`, a
 `branch-cleanup` concurrency group that does not cancel a running cleanup, and
 its own inputs, such as Web's `keep: pr-assets/*`. Pin the action
-by full commit SHA with a `# develop` comment; Dependabot's `github-actions`
-updates propose the new SHA. The caller has no checkout step of its own.
+by full commit SHA with a `# develop` comment. Dependabot's `github-actions`
+updates should propose a newer SHA; after a change to the action, check that
+they do, and otherwise bump each caller's pin by hand. The caller has no
+checkout step of its own.
 
 ```yaml
       - uses: Sottti/.github/actions/branch-cleanup@<full SHA> # develop

@@ -137,7 +137,7 @@ repository runs the shared [branch cleanup](../CONTRIBUTING.md#branch-cleanup)
 once a week, outside the validation timetable above and in addition to its
 validation policy (owner, 10 December 2026). This includes the PR-and-manual
 repositories. Each run is one short job, and a repository with nothing to clean
-ends after one API call, without a checkout. The slots are staggered so they
+ends after a few API calls, without a checkout. The slots are staggered so they
 never queue behind each other or behind the Monday 00:38 validation.
 
 | Repository | Day | Local time |

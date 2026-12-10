@@ -28,6 +28,7 @@ Read the shared CI policy in `CONTRIBUTING.md` and
 `branch-protection/README.md`. This repository is the owner-approved exception:
 run its existing validation on every PR and on explicit manual dispatch from
 `develop`, cancel superseded PR runs, and use no weekly or post-merge run.
+The weekly branch cleanup is not validation and is the one scheduled workflow.
 Run applicable local checks, assess the actual PR check and obtain independent
 review before merge. When every requirement is met and nothing is left for
 the owner to decide, merge your own PR without asking, as

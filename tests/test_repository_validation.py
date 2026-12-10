@@ -8,7 +8,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from validate_repository import REQUIRED_FILES, validate_action, validate_tree, validate_workflow, parse_yaml
+from validate_repository import (REQUIRED_FILES, parse_yaml, validate_action, validate_cleanup_workflow,
+                                 validate_tree, validate_workflow)
 
 
 class RepositoryValidationTest(unittest.TestCase):
@@ -142,6 +143,30 @@ class RepositoryValidationTest(unittest.TestCase):
             path.write_text(json.dumps(policy))
             with self.subTest(kind=kind), self.assertRaises(ValueError):
                 validate_tree(self.root)
+
+    def cleanup(self):
+        return parse_yaml((self.root / '.github/workflows/branch-cleanup.yml').read_text(), 'branch-cleanup.yml')
+
+    def test_branch_cleanup_workflow_stays_weekly_trusted_and_pinned(self):
+        for change in ('pull-request', 'push', 'real-manual', 'any-ref', 'broad-permission', 'unpinned', 'extra-step'):
+            workflow = self.cleanup()
+            job = workflow['jobs']['cleanup']
+            if change == 'pull-request':
+                workflow['on']['pull_request'] = None
+            elif change == 'push':
+                workflow['on'] = {'push': None}
+            elif change == 'real-manual':
+                workflow['on']['workflow_dispatch']['inputs']['dry_run']['default'] = False
+            elif change == 'any-ref':
+                job['if'] = "github.repository == 'Sottti/.github'"
+            elif change == 'broad-permission':
+                job['permissions']['actions'] = 'write'
+            elif change == 'unpinned':
+                job['steps'][0]['uses'] = 'Sottti/.github/actions/branch-cleanup@develop'
+            else:
+                job['steps'].append({'run': 'true'})
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate_cleanup_workflow(workflow)
 
     def action(self):
         return parse_yaml((self.root / 'actions/branch-cleanup/action.yml').read_text(), 'action.yml')
