@@ -122,6 +122,16 @@ does not count.
 Apply the policy when setting up a new repository: GitHub does not inherit
 branch rules from this defaults repository or from an app template.
 
+### Cloud sessions
+
+Cloud agent sessions (for example Claude Code in the cloud) can push branches and land
+on `develop` with the `land` skill, and they can open, update and close pull requests.
+Their proxy blocks deleting remote branches (through git or the API), pushing refs
+outside `refs/heads/` (such as `refs/land/*`) and posting commit statuses, so plan work
+without those. Where a repository has a scheduled branch cleanup it removes stale
+branches; elsewhere, list leftover branches for the owner to delete. Work in the cloud
+whenever a cloud route exists. Use the owner's Mac only when it is the only option.
+
 ## Merging
 
 When a pull request you opened meets every merge requirement in this guide,

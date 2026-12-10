@@ -32,7 +32,9 @@ do not inherit this execution policy from the shared templates.
 `Sottti/Web` has an owner-approved deploy exception (19 November and 10 December
 2026): each push to `develop` runs its readiness check (`tools/readiness_check.sh lite`)
 and then deploys to Firebase; a failed check stops the deploy. Its weekly run calls
-readiness full. It adds no required status check.
+readiness full. It adds no required status check. Web also runs a scheduled branch
+cleanup on the 1st and 15th of each month (owner, 10 December 2026), because cloud
+sessions cannot delete the branches they push.
 
 Do not require CI status checks on protected branches: weekly results do not
 validate each PR. Remove overlapping CI requirements from every effective
