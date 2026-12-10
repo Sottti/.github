@@ -225,12 +225,13 @@ branch naming does not install protection or validation.
    updating another active branch. Reconcile stale PR definitions and retired
    registrations so a default-branch-only edit cannot leave old CI running.
 4. Remove only required CI gates from fresh live settings everywhere enforced.
-   Preserve PR requirements, review threads, force-push/deletion protection and
-   unrelated security rules. Read back source settings and effective rules on
+   Preserve force-push/deletion protection, linear history and unrelated
+   security rules; the ruleset requires no pull requests, because changes land
+   straight onto `develop` (owner, 10 December 2026). Read back source settings and effective rules on
    every protected branch. Never recreate deleted `main` refs for old scopes.
 5. Validate syntax, schedule/manual eligibility and rejection of automatic
-   direct/indirect events. Exercise a normal reviewed PR/update/merge and inspect
-   actual Actions runs and mergeability. Do not bypass unrelated merge gates.
+   direct/indirect events. Exercise a normal reviewed landing on `develop` with
+   the `land` skill and inspect actual Actions runs. Do not bypass unrelated merge gates.
 6. Run retained checks locally or manually, recording exact source/outcomes.
    Link the first genuine `schedule` run when available; keep scheduled proof
    explicitly pending until then. Manual verification is not scheduler proof.

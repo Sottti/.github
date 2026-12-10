@@ -187,6 +187,15 @@ class GitTest(unittest.TestCase):
         names = {name for name, _, _ in cleanup.remote_branches()}
         self.assertEqual(names, {"develop", "claude/merged", "claude/landed", "claude/open"})
 
+    def test_reads_git_in_english_whatever_the_language_setting(self):
+        sha = self.push_branch("claude/es", "es.txt", "es\n")
+        self.run_git(self.clone, "fetch", "--quiet", "origin")
+        with unittest.mock.patch.dict(os.environ, {"LC_ALL": "es_ES.UTF-8", "LANG": "es_ES.UTF-8"}), \
+                unittest.mock.patch.object(cleanup.subprocess, "run", wraps=cleanup.subprocess.run) as run, \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cleanup.delete([("claude/es", sha)], cleanup.git_push), (["claude/es"], []))
+        self.assertEqual(run.call_args.kwargs["env"]["LC_ALL"], "C")
+
     def test_a_branch_deleted_since_the_fetch_is_not_a_failure(self):
         sha = self.push_branch("claude/gone", "g.txt", "g\n")
         self.run_git(self.clone, "fetch", "--quiet", "origin")
@@ -284,6 +293,18 @@ class GitTest(unittest.TestCase):
         remaining = self.run_git(self.clone, "ls-remote", "--heads", "origin")
         self.assertEqual(re.findall(r"refs/heads/(\S+)", remaining),
                          ["claude/stacked-base", "develop", "pr-assets/1", "sotti/wip"])
+
+    def test_the_summary_names_a_branch_that_could_not_be_deleted(self):
+        landed = self.push_branch("claude/landed", "b.txt", "b\n")
+        self.land_on_develop("b.txt", "b\n")
+        self.run_git(self.clone, "fetch", "--quiet", "origin")
+        refused = "!\t(delete):refs/heads/claude/landed\t[remote rejected] (protected branch hook declined)\n"
+        with unittest.mock.patch.object(cleanup, "git_push", lambda _arguments: refused):
+            code, output = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertEqual(output, f"Deleting claude/landed at {landed}: merging it into develop changes nothing.\n"
+                                 "Could not delete claude/landed.\n"
+                                 "0 of 2 branches deleted; 1 could not be deleted.\n")
 
     def test_judges_against_the_latest_base_not_the_fetched_one(self):
         # The branch's change was on develop when the clone fetched, and develop has reverted it since.

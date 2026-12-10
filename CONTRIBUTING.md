@@ -110,7 +110,7 @@ No new reporting section, CI workflow or schedule is required.
 ## Protected branches and landing requirements
 
 Follow the [common branch protection policy](branch-protection/README.md).
-Day-to-day changes integrate directly onto `develop` (the default branch) as a single linear commit using the shared `land` skill (`skills/land/scripts/land.py` in `Sottti/Agent-Workflows`) and each active repository's `.land.json`. Before landing, run the repository's verification checks on the exact candidate rebased onto `origin/develop` and obtain one local fresh-agent peer review. Never open a pull request (owner, 10 December 2026): if work is blocked or incomplete, stop and tell the owner instead. Pull requests that Dependabot opens itself may still be reviewed and merged.
+Day-to-day changes integrate directly onto `develop` (the default branch) as a single linear commit using the shared `land` skill (`skills/land/scripts/land.py` in `Sottti/Agent-Workflows`) and each active repository's `.land.json`. Before landing, run the repository's verification checks on the exact candidate rebased onto `origin/develop` and obtain one local fresh-agent peer review. Never open a pull request (owner, 10 December 2026): if work is blocked or incomplete, stop and tell the owner instead. The only exceptions are pull requests that Dependabot opens itself, which may still be reviewed and merged, one the owner explicitly asks for, and a route a repository's own `AGENTS.md` documents, such as Morylia-Dashboard-Data's readiness pull request.
 
 Hosted Codex review is disabled, so the independent review is one local peer
 review: before landing (or merging a Dependabot PR), a fresh agent that did not write the change reviews the

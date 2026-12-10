@@ -247,7 +247,9 @@ def porcelain(output: str) -> tuple[set[str], set[str]]:
 
 
 def git_push(arguments: list[str]) -> str:
-    result = subprocess.run(["git", "push", "--porcelain", "origin", *arguments], capture_output=True, text=True)
+    # porcelain() reads git's English status words, so a run on a machine set to another language must not translate them.
+    result = subprocess.run(["git", "push", "--porcelain", "origin", *arguments], capture_output=True, text=True,
+                            env={**os.environ, "LC_ALL": "C"})
     if result.returncode != 0:
         print(result.stderr.strip(), file=sys.stderr)
     return result.stdout
@@ -316,7 +318,8 @@ def main(argv: list[str]) -> int:
         return 0
     gone, failed = delete(doomed, git_push, lambda: open_pull_request_branches(repository, token))
     for name in failed:
-        print(f"Could not delete {name}.", file=sys.stderr)
+        # Standard output goes to the run's step summary, so the failures are named where the run is read first.
+        print(f"Could not delete {name}.")
     kept = len(doomed) - len(gone) - len(failed)
     print(f"{len(gone)} of {len(branches)} branches deleted" + (f"; {kept} kept since the check" if kept else "")
           + (f"; {len(failed)} could not be deleted" if failed else "") + ".")
