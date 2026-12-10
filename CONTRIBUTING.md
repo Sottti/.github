@@ -144,11 +144,13 @@ rules is made once, there. It deletes a branch when:
    squashed looks;
 3. a pull request merged it into the base at its current head, which is how a squash- or
    rebase-merged branch looks once the base has moved on (owner, 10 December 2026);
-4. its latest pull request was closed without merging, at its current head; or
-5. it has had no commit for 30 days, merged or not, whatever its name (owner,
+4. its latest pull request was closed without merging, at its current head;
+5. it is a `dependabot/` branch with no open pull request, whatever its age
+   beyond the hour Dependabot may take to open one (owner, 10 December 2026); or
+6. it has had no commit for 30 days, merged or not, whatever its name (owner,
    10 December 2026).
 
-The base, `dependabot/*`, the repository's extra keep patterns, if any, and every
+The base, the repository's extra keep patterns, if any, and every
 branch an open pull request uses, as head or as base, always stay. The run judges
 against the latest base, fetched just before the check. A branch whose content
 check fails, such as one with unrelated history, can then go only for its age or a

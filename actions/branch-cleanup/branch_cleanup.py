@@ -13,8 +13,8 @@ BASE, KEEP and STALE_DAYS in the environment configure it; the action sets them 
 
 A branch goes when its work is in the base, by history or by content; when a pull request merged it at its
 current head; when its last pull request was closed without merging at its current head; or when it has had no
-commit for STALE_DAYS, merged or not. The base, Dependabot's branches, the KEEP patterns and every branch an
-open pull request uses always stay.
+commit for STALE_DAYS, merged or not. A Dependabot branch goes as soon as no pull request is open for it. The base,
+the KEEP patterns and every branch an open pull request uses always stay.
 """
 
 from __future__ import annotations
@@ -28,11 +28,15 @@ import re
 import subprocess
 import sys
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable, Iterable
 
 BATCH = 50
-ALWAYS_KEEP = ("dependabot/*",)
+# Dependabot opens a pull request with each branch it pushes, so one without an open pull request is done with
+# (owner, 10 December 2026).
+DEPENDABOT_PREFIX = "dependabot/"
+# Dependabot pushes a branch moments before it opens the pull request, so a branch this new may just not have one yet.
+DEPENDABOT_GRACE = datetime.timedelta(hours=1)
 # Any branch that does not always stay goes after this many days without a commit, merged or not (owner, 10 December
 # 2026).
 DEFAULT_STALE_DAYS = 30
@@ -44,11 +48,9 @@ class Settings:
     # fnmatch patterns over the whole branch name, so "pr-assets/*" keeps every branch under pr-assets/.
     keep: tuple[str, ...] = ()
     stale_days: int = DEFAULT_STALE_DAYS
-    always_keep: tuple[str, ...] = field(default=ALWAYS_KEEP, repr=False)
 
     def kept(self, name: str) -> bool:
-        return name == self.base or any(fnmatch.fnmatchcase(name, pattern)
-                                        for pattern in (*self.always_keep, *self.keep))
+        return name == self.base or any(fnmatch.fnmatchcase(name, pattern) for pattern in self.keep)
 
 
 def settings_from(environment: dict[str, str]) -> Settings:
@@ -84,6 +86,8 @@ def deletion_reason(branch: Branch, now: datetime.datetime, settings: Settings) 
         return "a pull request merged it at this head"
     if branch.closed_unmerged_at_head:
         return "its pull request was closed without merging"
+    if branch.name.startswith(DEPENDABOT_PREFIX) and now - branch.last_commit >= DEPENDABOT_GRACE:
+        return "Dependabot has no open pull request for it"
     days = (now - branch.last_commit).total_seconds() / 86_400
     if days >= settings.stale_days:
         return f"no commit for {int(days)} days"

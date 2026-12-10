@@ -1,8 +1,9 @@
 name: Branch cleanup
 description: >-
   Deletes the remote branches whose work is in the base branch, that a pull request merged at their
-  head, whose pull request was closed without merging, or that have had no commit for stale-days. It
-  checks out the repository itself, and only when some branch could go.
+  head, whose pull request was closed without merging, Dependabot branches with no open pull request,
+  and any branch with no commit for stale-days. It checks out the repository itself, and only when some
+  branch could go.
 
 inputs:
   base:
@@ -11,8 +12,8 @@ inputs:
   keep:
     description: >-
       Extra branches that always stay, as patterns over the whole name, one per line (pr-assets/* keeps
-      every branch under pr-assets/). dependabot/* and every branch an open pull request uses always
-      stay.
+      every branch under pr-assets/). Every branch an open pull request uses always stays, Dependabot's
+      included.
     default: ''
   stale-days:
     description: Days without a commit after which any branch that does not always stay goes.

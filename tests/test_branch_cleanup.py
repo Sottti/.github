@@ -29,11 +29,19 @@ def branch(name: str, days: float = 0, **facts: bool) -> cleanup.Branch:
 
 
 class DeletionReasonTest(unittest.TestCase):
-    def test_keeps_the_base_and_dependabot_branches_whatever_their_state(self):
-        for name in ("develop", "dependabot/gradle/foo-1.2"):
-            with self.subTest(name=name):
-                self.assertIsNone(cleanup.deletion_reason(
-                    branch(name, days=400, merged=True, content_merged=True, closed_unmerged_at_head=True), NOW, DEFAULT))
+    def test_keeps_the_base_whatever_its_state(self):
+        self.assertIsNone(cleanup.deletion_reason(
+            branch("develop", days=400, merged=True, content_merged=True, closed_unmerged_at_head=True), NOW, DEFAULT))
+
+    def test_keeps_a_dependabot_branch_only_while_its_pull_request_is_open(self):
+        self.assertIsNone(cleanup.deletion_reason(
+            branch("dependabot/gradle/foo-1.2", days=400, open_pull_request=True), NOW, DEFAULT))
+        self.assertEqual(cleanup.deletion_reason(branch("dependabot/gradle/foo-1.2", days=1 / 24), NOW, DEFAULT),
+                         "Dependabot has no open pull request for it")
+        self.assertIsNone(cleanup.deletion_reason(branch("dependabot/gradle/just-pushed", days=0.04), NOW, DEFAULT))
+        self.assertEqual(cleanup.deletion_reason(branch("dependabot/npm/x", pull_request_merged_at_head=True), NOW,
+                                                 DEFAULT), "a pull request merged it at this head")
+        self.assertIsNone(cleanup.deletion_reason(branch("sotti/dependabot/x"), NOW, DEFAULT))
 
     def test_main_is_judged_like_any_other_branch(self):
         self.assertEqual(cleanup.deletion_reason(branch("main", merged=True), NOW, DEFAULT), "already in develop")
@@ -65,7 +73,7 @@ class DeletionReasonTest(unittest.TestCase):
 
     def test_never_deletes_an_always_kept_branch_for_age(self):
         settings = cleanup.Settings(keep=("pr-assets/*",))
-        for name in ("develop", "dependabot/npm/x", "pr-assets/x"):
+        for name in ("develop", "pr-assets/x"):
             with self.subTest(name=name):
                 self.assertIsNone(cleanup.deletion_reason(branch(name, days=400), NOW, settings))
         self.assertIsNone(cleanup.deletion_reason(branch("old/x", days=400, open_pull_request=True), NOW, settings))
@@ -88,7 +96,7 @@ class SettingsTest(unittest.TestCase):
 
     def test_a_custom_base_and_keep_pattern_always_stay(self):
         settings = cleanup.Settings(base="trunk", keep=("pr-assets/*",))
-        for name in ("trunk", "pr-assets/42", "dependabot/npm/x"):
+        for name in ("trunk", "pr-assets/42"):
             with self.subTest(name=name):
                 self.assertIsNone(cleanup.deletion_reason(branch(name, days=400, merged=True), NOW, settings))
         self.assertEqual(cleanup.deletion_reason(branch("develop", merged=True), NOW, settings), "already in trunk")
@@ -117,9 +125,13 @@ class PrecheckTest(unittest.TestCase):
 
     def test_nothing_to_clean_when_every_branch_always_stays(self):
         written, printed = self.run_precheck(["develop", "dependabot/npm/x", "pr-assets/1", "pr-assets/2"],
-                                             {"KEEP": "pr-assets/*"})
+                                             {"KEEP": "pr-assets/*"}, open_names={"develop", "dependabot/npm/x"})
         self.assertEqual(written, "needed=false\n")
         self.assertEqual(printed, "Nothing to clean: all 4 branches always stay.\n")
+
+    def test_a_dependabot_branch_without_an_open_pull_request_needs_the_full_check(self):
+        written, _ = self.run_precheck(["develop", "dependabot/npm/x"])
+        self.assertEqual(written, "needed=true\n")
 
     def test_branches_of_open_pull_requests_need_no_check(self):
         written, _ = self.run_precheck(["develop", "claude/head", "stack/base"],
