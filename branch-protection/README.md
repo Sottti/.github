@@ -95,7 +95,7 @@ or replace them with fixed UTC times.
 | --- | --- | --- |
 | .github | Every PR and manual only | — |
 | Agent-Workflows | Monday | 00:38 |
-| Android-Interview-Practice | Monday | 00:38 |
+| Android-Interview-Practice | 1st and 15th of each month (every two weeks) | 00:38 |
 | Android-App-Template | Every PR and manual only | — |
 | Morylia | Monday | 00:38 |
 | Morylia-Dashboard-Data | Monday | 00:38 |
