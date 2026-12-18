@@ -1,4 +1,5 @@
 {
   "branch": "develop",
-  "verify": "./tools/readiness_check.sh"
+  "verify": "./tools/readiness_check.sh",
+  "stop_check": "./tools/readiness_check.sh"
 }
