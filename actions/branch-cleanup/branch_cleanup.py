@@ -27,6 +27,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Iterable
@@ -148,8 +149,13 @@ def api_list(url: str, token: str) -> Iterable[dict]:
         url = next((match.group(1) for match in re.finditer(r'<([^>]+)>;\s*rel="next"', links)), "")
 
 
-def pull_requests(repository: str, token: str, state: str) -> Iterable[dict]:
-    return api_list(f"https://api.github.com/repos/{repository}/pulls?state={state}&per_page=100", token)
+def pull_requests(repository: str, token: str, state: str, head: str | None = None) -> Iterable[dict]:
+    params = {"state": state, "per_page": "100"}
+    if head is not None:
+        owner = repository.split("/", 1)[0]
+        params["head"] = f"{owner}:{head}"
+    query = urllib.parse.urlencode(params, safe="", quote_via=urllib.parse.quote)
+    return api_list(f"https://api.github.com/repos/{repository}/pulls?{query}", token)
 
 
 def branch_names(repository: str, token: str) -> Iterable[str]:
@@ -172,31 +178,30 @@ def candidates(names: Iterable[str], settings: Settings, open_names: set[str]) -
     return [name for name in names if not settings.kept(name) and name not in open_names]
 
 
-def pull_request_facts(repository: str, token: str,
-                       base: str) -> tuple[set[str], dict[str, str], set[tuple[str, str]]]:
-    """The branches an open pull request uses; for each other branch the head of its latest closed, unmerged one;
-    and every branch and head a pull request merged into the base.
+def closed_pull_request_facts(repository: str, token: str, base: str,
+                              heads: Iterable[str]) -> tuple[dict[str, str], set[tuple[str, str]]]:
+    """For each candidate branch, the head of its latest closed, unmerged pull request, and every branch and head
+    a pull request merged into the base.
 
     A squash or rebase merge puts new commits on the base, so the branch never looks merged by history, and once the
     base moves on it rarely merges cleanly enough for the content check either. A merged head is the work that landed.
 
-    Only this repository's own branches count: a fork's branch of the same name is not ours to judge. An open pull
-    request's base stays too, because deleting it closes that pull request instead of retargeting it.
+    Only this repository's own branches count: a fork's branch of the same name is not ours to judge.
     """
     own = lambda pull: (pull["head"].get("repo") or {}).get("full_name") == repository  # noqa: E731
-    open_names = open_pull_request_branches(repository, token)
     abandoned: dict[str, tuple[str, str]] = {}
     merged_heads: set[tuple[str, str]] = set()
-    for pull in pull_requests(repository, token, "closed"):
-        if not own(pull):
-            continue
-        ref, closed_at = pull["head"]["ref"], pull["closed_at"] or ""
-        if pull["merged_at"] and pull["base"]["ref"] == base:
-            merged_heads.add((ref, pull["head"]["sha"]))
-        latest = abandoned.get(ref)
-        if latest is None or closed_at > latest[0]:
-            abandoned[ref] = (closed_at, "" if pull["merged_at"] else pull["head"]["sha"])
-    return open_names, {ref: sha for ref, (_, sha) in abandoned.items() if sha}, merged_heads
+    for head in dict.fromkeys(heads):
+        for pull in pull_requests(repository, token, "closed", head=head):
+            if not own(pull):
+                continue
+            ref, closed_at = pull["head"]["ref"], pull["closed_at"] or ""
+            if pull["merged_at"] and pull["base"]["ref"] == base:
+                merged_heads.add((ref, pull["head"]["sha"]))
+            latest = abandoned.get(ref)
+            if latest is None or closed_at > latest[0]:
+                abandoned[ref] = (closed_at, "" if pull["merged_at"] else pull["head"]["sha"])
+    return {ref: sha for ref, (_, sha) in abandoned.items() if sha}, merged_heads
 
 
 def delete(names_and_shas: list[tuple[str, str]], push: Callable[[list[str]], str],
@@ -296,12 +301,17 @@ def main(argv: list[str]) -> int:
     if refresh.returncode != 0:
         print(f"Could not fetch the latest {settings.base}: {refresh.stderr.strip()}", file=sys.stderr)
         return 1
-    open_names, abandoned, merged_heads = pull_request_facts(repository, token, settings.base)
+    branches = remote_branches()
     merged = merged_branches(settings.base)
+    open_names = open_pull_request_branches(repository, token)
+    unmerged_candidates = [
+        name for name in candidates((name for name, _, _ in branches), settings, open_names)
+        if name not in merged
+    ]
+    abandoned, merged_heads = closed_pull_request_facts(repository, token, settings.base, unmerged_candidates)
     base_tree = git("rev-parse", f"refs/remotes/origin/{settings.base}^{{tree}}")
     now = datetime.datetime.now(datetime.timezone.utc)
     doomed: list[tuple[str, str]] = []
-    branches = remote_branches()
     for name, sha, last_commit in branches:
         protected = settings.kept(name) or name in open_names
         # The content check is the slow one, so it runs only where its answer could matter.
