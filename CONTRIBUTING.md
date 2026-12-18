@@ -86,26 +86,18 @@ Templates and this guide provide creation guidance; they do not automatically
 enforce title wording or install agent instructions or workflows in other
 repositories.
 
-## PR scope and review rounds
+## Change scope
 
-If a PR exceeds **1,000 changed lines** (additions plus deletions), or proceeding
-requires **more than five completed peer-review rounds**, assess whether it can
-be split into coherent, independently testable PRs. Split when practical. If
-splitting would be unnatural or inconvenient, record a brief reason in existing
-PR Details or a comment and continue. Routine assessments are autonomous.
-These are reassessment thresholds, not size or review-round caps.
+If a change exceeds **1,000 changed lines** (additions plus deletions), assess
+whether it can be split into coherent, independently verifiable changes, each
+landed as its own commit. Split when practical. If splitting would be unnatural,
+note a brief reason in the commit message (or a pull request's Details) and
+continue. This is a reassessment threshold, not a size cap. Count the whole
+squashed diff, including tests and documentation.
 
-An issue may span multiple PRs. Keep each correction and its necessary tests
-together; preserve work, findings and dependency links when splitting. Count the
-current PR diff, including tests and documentation. Failed/interrupted attempts,
-cached responses and individual comments are not additional completed rounds.
-Preserve history across restarts, rebases and reviewer changes; unavailable
-history is not a fictional zero. Normal review acceptance, verification and
-merge requirements still apply.
-
-Agent-Workflows owns the [full procedure and shared tooling](https://github.com/Sottti/Agent-Workflows/blob/develop/docs/pr-scope.md).
-Templates supply author guidance; the shared agent workflow performs the check.
-No new reporting section, CI workflow or schedule is required.
+An issue may span multiple landed changes. Keep each correction and its
+necessary tests together, and preserve work, findings and dependency links when
+splitting. A pull request the owner asks for follows the same rule.
 
 ## Protected branches and landing requirements
 
@@ -124,9 +116,9 @@ branch rules from this defaults repository or from an app template.
 
 ### Cloud sessions
 
-Cloud agent sessions (for example Claude Code in the cloud) can push branches and land
-on `develop` with the `land` skill. They can also open, update and close pull requests,
-but must not open one unless the owner asks for it or a documented exception applies.
+Cloud agent sessions (for example Claude Code in the cloud) land on `develop` with the
+`land` skill. Their harness may tell them to open draft pull requests; the rule above
+wins, so they open one only when the owner asks for it or a documented exception applies.
 Their proxy blocks deleting remote branches (through git or the API), pushing refs
 outside `refs/heads/` (such as `refs/land/*`) and posting commit statuses, so plan work
 without those. Where a repository has a scheduled branch cleanup it removes stale

@@ -17,13 +17,11 @@ Assign the issue's actual
 author using GitHub metadata; add relevant durable classification labels
 alongside Bug when useful. Replace the prompts before submitting.
 If the failure itself is unconfirmed, use Task for an investigation.
-Keep PRs focused. If a PR exceeds 1,000 changed lines (additions plus
-deletions), or requires more than five completed peer-review rounds, assess
-whether it can be split into coherent, independently testable PRs. Split when
-practical; otherwise briefly document why keeping it together is preferable
-and continue. These are reassessment thresholds, not hard limits. An issue
-may be implemented through multiple PRs. Full guidance:
-https://github.com/Sottti/.github/blob/develop/CONTRIBUTING.md#pr-scope-and-review-rounds
+Keep changes focused. If a change exceeds 1,000 changed lines (additions plus
+deletions), assess whether it can be split into coherent, independently
+verifiable changes. An issue may be implemented through several landed
+changes. Full guidance:
+https://github.com/Sottti/.github/blob/develop/CONTRIBUTING.md#change-scope
 -->
 
 ## Summary
@@ -57,8 +55,8 @@ agreement" rather than inventing settled criteria.
 Map the criteria to checks that repeat the failing scenario and cover relevant
 regressions. Identify expected results and evidence. Follow
 the repository's own verification guidance for applicable readiness. Keep the
-plan here; record detailed results, tested revisions, and reports in the
-implementing PR and link them here when available. If the plan is unresolved,
+plan here; record detailed results, tested revisions, and reports here or in
+the landed commit, or link their durable source. If the plan is unresolved,
 state "Verification pending scope agreement" rather than inventing settled
 checks.
 -->

@@ -18,13 +18,11 @@ and choose at least one durable classification label using GitHub metadata.
 Replace the prompts before submitting. Keep proposals and open questions
 distinct from agreed decisions; mark criteria or verification as still to be
 agreed when the issue has scope or completion requirements still pending.
-Keep PRs focused. If a PR exceeds 1,000 changed lines (additions plus
-deletions), or requires more than five completed peer-review rounds, assess
-whether it can be split into coherent, independently testable PRs. Split when
-practical; otherwise briefly document why keeping it together is preferable
-and continue. These are reassessment thresholds, not hard limits. An issue
-may be implemented through multiple PRs. Full guidance:
-https://github.com/Sottti/.github/blob/develop/CONTRIBUTING.md#pr-scope-and-review-rounds
+Keep changes focused. If a change exceeds 1,000 changed lines (additions plus
+deletions), assess whether it can be split into coherent, independently
+verifiable changes. An issue may be implemented through several landed
+changes. Full guidance:
+https://github.com/Sottti/.github/blob/develop/CONTRIBUTING.md#change-scope
 -->
 
 ## Summary
@@ -62,10 +60,9 @@ inventing settled criteria.
 Map the criteria to checks, scenarios, or review, with expected results and
 evidence. Follow the repository's own verification guidance for applicable
 readiness rather than copying a universal test checklist. Keep the plan here;
-record detailed results, tested revisions, and reports in the implementing PR
-and link them here when available. If no PR is needed, record the evidence here
-or link its durable source. For an unresolved plan, use "Verification pending
-scope agreement" rather than inventing settled checks.
+record detailed results, tested revisions, and reports here or in the landed
+commit, or link their durable source. For an unresolved plan, use
+"Verification pending scope agreement" rather than inventing settled checks.
 -->
 
 - Check or scenario, expected result, and evidence.
