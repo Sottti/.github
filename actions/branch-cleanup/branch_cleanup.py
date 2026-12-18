@@ -27,6 +27,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Iterable
@@ -130,26 +131,56 @@ def merges_to_nothing(name: str, base: str, base_tree: str) -> bool | None:
     return result.returncode == 0 and result.stdout.split("\n", 1)[0].strip() == base_tree
 
 
+def api_page(url: str, token: str) -> tuple[list[dict], dict[str, str]]:
+    """Do not treat an invalid response as empty: that could remove an open pull request's protection."""
+    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
+                                                   "Authorization": f"Bearer {token}",
+                                                   "X-GitHub-Api-Version": "2022-11-28"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        items = json.load(response)
+        links = response.headers.get("Link") or ""
+    if not isinstance(items, list):
+        raise RuntimeError(f"Expected a list from {url}, got {type(items).__name__}.")
+    return items, {rel: href for href, rel in re.findall(r'<([^>]+)>;\s*rel="(next|last)"', links)}
+
+
 def api_list(url: str, token: str) -> Iterable[dict]:
-    """Every item of a paginated REST list, following GitHub's rel="next" links.
-
-    A reply that is not a list stops the run: read as empty, it could drop an open pull request's protection.
-    """
+    """Every item of a paginated REST list, following GitHub's rel="next" links."""
     while url:
-        request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
-                                                       "Authorization": f"Bearer {token}",
-                                                       "X-GitHub-Api-Version": "2022-11-28"})
-        with urllib.request.urlopen(request, timeout=30) as response:
-            items = json.load(response)
-            links = response.headers.get("Link") or ""
-        if not isinstance(items, list):
-            raise RuntimeError(f"Expected a list from {url}, got {type(items).__name__}.")
+        items, links = api_page(url, token)
         yield from items
-        url = next((match.group(1) for match in re.finditer(r'<([^>]+)>;\s*rel="next"', links)), "")
+        url = links.get("next", "")
 
 
-def pull_requests(repository: str, token: str, state: str) -> Iterable[dict]:
-    return api_list(f"https://api.github.com/repos/{repository}/pulls?state={state}&per_page=100", token)
+def pulls_url(repository: str, state: str, head: str | None = None) -> str:
+    params = {"state": state, "per_page": "100"}
+    if head is not None:
+        owner = repository.split("/", 1)[0]
+        params["head"] = f"{owner}:{head}"
+    query = urllib.parse.urlencode(params, safe="", quote_via=urllib.parse.quote)
+    return f"https://api.github.com/repos/{repository}/pulls?{query}"
+
+
+def pull_requests(repository: str, token: str, state: str, head: str | None = None) -> Iterable[dict]:
+    return api_list(pulls_url(repository, state, head), token)
+
+
+def candidate_pulls(repository: str, token: str, heads: list[str]) -> Iterable[dict]:
+    """Skip closed history for zero candidates and query a single candidate directly.
+
+    For multiple candidates the first page tells us how many pages remain. Reuse it and finish the
+    scan when that takes at most one more request per candidate. A reused head may itself have many
+    pages, so always follow next links on filtered queries too.
+    """
+    if len(heads) > 1:
+        first, links = api_page(pulls_url(repository, "closed"), token)
+        last = urllib.parse.parse_qs(urllib.parse.urlsplit(links.get("last", "")).query).get("page", [""])[0]
+        if "next" not in links or (last.isdecimal() and int(last) - 1 <= len(heads)):
+            yield from first
+            yield from api_list(links.get("next", ""), token)
+            return
+    for head in heads:
+        yield from pull_requests(repository, token, "closed", head=head)
 
 
 def branch_names(repository: str, token: str) -> Iterable[str]:
@@ -172,23 +203,22 @@ def candidates(names: Iterable[str], settings: Settings, open_names: set[str]) -
     return [name for name in names if not settings.kept(name) and name not in open_names]
 
 
-def pull_request_facts(repository: str, token: str,
-                       base: str) -> tuple[set[str], dict[str, str], set[tuple[str, str]]]:
-    """The branches an open pull request uses; for each other branch the head of its latest closed, unmerged one;
-    and every branch and head a pull request merged into the base.
+def closed_pull_request_facts(repository: str, token: str, base: str,
+                              heads: Iterable[str]) -> tuple[dict[str, str], set[tuple[str, str]]]:
+    """For each candidate branch, the head of its latest closed, unmerged pull request, and every branch and head
+    a pull request merged into the base.
 
     A squash or rebase merge puts new commits on the base, so the branch never looks merged by history, and once the
     base moves on it rarely merges cleanly enough for the content check either. A merged head is the work that landed.
 
-    Only this repository's own branches count: a fork's branch of the same name is not ours to judge. An open pull
-    request's base stays too, because deleting it closes that pull request instead of retargeting it.
+    Only this repository's own branches count: a fork's branch of the same name is not ours to judge.
     """
     own = lambda pull: (pull["head"].get("repo") or {}).get("full_name") == repository  # noqa: E731
-    open_names = open_pull_request_branches(repository, token)
     abandoned: dict[str, tuple[str, str]] = {}
     merged_heads: set[tuple[str, str]] = set()
-    for pull in pull_requests(repository, token, "closed"):
-        if not own(pull):
+    candidates_by_name = dict.fromkeys(heads)
+    for pull in candidate_pulls(repository, token, list(candidates_by_name)):
+        if not own(pull) or pull["head"]["ref"] not in candidates_by_name:
             continue
         ref, closed_at = pull["head"]["ref"], pull["closed_at"] or ""
         if pull["merged_at"] and pull["base"]["ref"] == base:
@@ -196,7 +226,7 @@ def pull_request_facts(repository: str, token: str,
         latest = abandoned.get(ref)
         if latest is None or closed_at > latest[0]:
             abandoned[ref] = (closed_at, "" if pull["merged_at"] else pull["head"]["sha"])
-    return open_names, {ref: sha for ref, (_, sha) in abandoned.items() if sha}, merged_heads
+    return {ref: sha for ref, (_, sha) in abandoned.items() if sha}, merged_heads
 
 
 def delete(names_and_shas: list[tuple[str, str]], push: Callable[[list[str]], str],
@@ -296,12 +326,17 @@ def main(argv: list[str]) -> int:
     if refresh.returncode != 0:
         print(f"Could not fetch the latest {settings.base}: {refresh.stderr.strip()}", file=sys.stderr)
         return 1
-    open_names, abandoned, merged_heads = pull_request_facts(repository, token, settings.base)
+    branches = remote_branches()
     merged = merged_branches(settings.base)
+    open_names = open_pull_request_branches(repository, token)
+    unmerged_candidates = [
+        name for name in candidates((name for name, _, _ in branches), settings, open_names)
+        if name not in merged
+    ]
+    abandoned, merged_heads = closed_pull_request_facts(repository, token, settings.base, unmerged_candidates)
     base_tree = git("rev-parse", f"refs/remotes/origin/{settings.base}^{{tree}}")
     now = datetime.datetime.now(datetime.timezone.utc)
     doomed: list[tuple[str, str]] = []
-    branches = remote_branches()
     for name, sha, last_commit in branches:
         protected = settings.kept(name) or name in open_names
         # The content check is the slow one, so it runs only where its answer could matter.

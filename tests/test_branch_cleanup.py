@@ -309,11 +309,90 @@ class GitTest(unittest.TestCase):
     def run_main(self, *arguments, facts=(set(), {}, set())):
         environment = {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": "Sottti/Example", "KEEP": "pr-assets/*"}
         with unittest.mock.patch.dict(os.environ, environment), \
-                unittest.mock.patch.object(cleanup, "pull_request_facts", lambda _repo, _token, _base: facts), \
+                unittest.mock.patch.object(cleanup, "closed_pull_request_facts",
+                                           lambda _repo, _token, _base, _heads: (facts[1], facts[2])), \
                 unittest.mock.patch.object(cleanup, "open_pull_request_branches", lambda _repo, _token: facts[0]), \
                 contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
             code = cleanup.main(list(arguments))
         return code, output.getvalue()
+
+    def test_skips_closed_pull_request_api_calls_when_no_unmerged_candidates_remain(self):
+        self.run_git(self.clone, "push", "--quiet", "origin", "origin/develop:refs/heads/pr-assets/1")
+        self.run_git(self.clone, "push", "--quiet", "origin", "origin/develop:refs/heads/claude/merged")
+        self.push_branch("claude/open-pr", "o.txt", "o\n")
+        self.run_git(self.clone, "fetch", "--quiet", "origin")
+        urls = []
+
+        def fake_api_list(url, _token):
+            urls.append(url)
+            if "state=open" in url:
+                return [{"head": {"ref": "claude/open-pr", "sha": "1", "repo": {"full_name": "Sottti/Example"}},
+                         "base": {"ref": "develop"}}]
+            raise AssertionError(f"Unexpected API call: {url}")
+
+        environment = {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": "Sottti/Example", "KEEP": "pr-assets/*"}
+        with unittest.mock.patch.dict(os.environ, environment), \
+                unittest.mock.patch.object(cleanup, "api_list", fake_api_list), \
+                contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
+            code = cleanup.main(["--dry-run"])
+        self.assertEqual(code, 0)
+        self.assertEqual(urls, ["https://api.github.com/repos/Sottti/Example/pulls?state=open&per_page=100"])
+        self.assertIn("Would delete claude/merged", output.getvalue())
+        self.assertIn("1 of 4 branches to delete.", output.getvalue())
+
+    def test_queries_closed_pull_requests_only_for_unmerged_candidate_branches(self):
+        self.run_git(self.clone, "push", "--quiet", "origin", "origin/develop:refs/heads/pr-assets/1")
+        self.run_git(self.clone, "push", "--quiet", "origin", "origin/develop:refs/heads/claude/merged")
+        self.push_branch("claude/open-pr", "o.txt", "o\n")
+        squashed_sha = self.push_branch("claude/squashed", "a.txt", "branch\n")
+        self.land_on_develop("a.txt", "develop moved on\n")
+        abandoned_sha = self.push_branch("feature/abandoned+1", "x.txt", "x\n")
+        self.run_git(self.clone, "fetch", "--quiet", "origin")
+
+        urls = []
+        closed_by_head = {
+            "Sottti:claude/squashed": [
+                {"head": {"ref": "claude/squashed", "sha": squashed_sha, "repo": {"full_name": "Sottti/Example"}},
+                 "base": {"ref": "develop"}, "closed_at": "2026-12-01", "merged_at": "2026-12-01"},
+            ],
+            "Sottti:feature/abandoned+1": [
+                {"head": {"ref": "feature/abandoned+1", "sha": abandoned_sha, "repo": {"full_name": "Sottti/Example"}},
+                 "base": {"ref": "develop"}, "closed_at": "2026-12-02", "merged_at": None},
+            ],
+        }
+
+        def fake_api_page(url, _token):
+            urls.append(url)
+            parsed = cleanup.urllib.parse.urlparse(url)
+            params = cleanup.urllib.parse.parse_qs(parsed.query)
+            if params.get("state") == ["open"]:
+                return [{"head": {"ref": "claude/open-pr", "sha": "1", "repo": {"full_name": "Sottti/Example"}},
+                         "base": {"ref": "develop"}}], {}
+            if params.get("state") == ["closed"]:
+                if "head" not in params:
+                    return [], {"next": url + "&page=2", "last": url + "&page=9"}
+                return closed_by_head.get(params["head"][0], []), {}
+            raise AssertionError(f"Unexpected API call: {url}")
+
+        environment = {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": "Sottti/Example", "KEEP": "pr-assets/*"}
+        with unittest.mock.patch.dict(os.environ, environment), \
+                unittest.mock.patch.object(cleanup, "api_page", fake_api_page), \
+                contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
+            code = cleanup.main(["--dry-run"])
+        self.assertEqual(code, 0)
+        self.assertEqual(urls, [
+            "https://api.github.com/repos/Sottti/Example/pulls?state=open&per_page=100",
+            "https://api.github.com/repos/Sottti/Example/pulls?state=closed&per_page=100",
+            "https://api.github.com/repos/Sottti/Example/pulls?state=closed&per_page=100"
+            "&head=Sottti%3Aclaude%2Fsquashed",
+            "https://api.github.com/repos/Sottti/Example/pulls?state=closed&per_page=100"
+            "&head=Sottti%3Afeature%2Fabandoned%2B1",
+        ])
+        self.assertIn(f"Would delete claude/squashed at {squashed_sha}: a pull request merged it at this head.",
+                      output.getvalue())
+        self.assertIn(f"Would delete feature/abandoned+1 at {abandoned_sha}: its pull request was closed without merging.",
+                      output.getvalue())
+        self.assertIn("3 of 6 branches to delete.", output.getvalue())
 
     def test_a_run_deletes_only_what_its_dry_run_lists(self):
         landed = self.push_branch("claude/landed", "b.txt", "b\n")
@@ -407,32 +486,111 @@ class ApiListTest(unittest.TestCase):
         self.assertEqual(items, [{"n": 1}, {"n": 2}, {"n": 3}])
         self.assertEqual(len(urls), 3)
 
+    def test_many_candidates_reuse_the_first_page_and_follow_the_remaining_history_once(self):
+        url = cleanup.pulls_url("Sottti/Web", "closed")
+        urls = [url] + [url + f"&page={i}" for i in range(2, 10)]
+        replies = [self.Reply([], f'<{following}>; rel="next", <{urls[-1]}>; rel="last"')
+                   for following in urls[1:]]
+        replies.append(self.Reply([]))
+        with unittest.mock.patch.object(cleanup.urllib.request, "urlopen", side_effect=replies) as fetch:
+            self.assertEqual(list(cleanup.candidate_pulls("Sottti/Web", "token", [str(i) for i in range(18)])), [])
+        self.assertEqual([call.args[0].full_url for call in fetch.call_args_list], urls)
+
     def test_a_reply_that_is_not_a_list_stops_the_run(self):
         with self.assertRaises(RuntimeError):
             self.fetch({"https://api.github.com/x?per_page=100": self.Reply({"message": "odd"})})
 
 
 class PullRequestFactsTest(unittest.TestCase):
-    def test_reads_open_heads_and_bases_and_the_head_of_the_latest_closed_unmerged_pull_request(self):
-        def pull(ref, closed_at=None, merged=False, sha="1", repo="Sottti/Example", base="develop"):
-            return {"head": {"ref": ref, "sha": sha, "repo": {"full_name": repo} if repo else None},
-                    "base": {"ref": base},
-                    "closed_at": closed_at, "merged_at": closed_at if merged else None}
+    @staticmethod
+    def pull(ref, closed_at=None, merged=False, sha="1", repo="Sottti/Example", base="develop"):
+        return {"head": {"ref": ref, "sha": sha, "repo": {"full_name": repo} if repo else None},
+                "base": {"ref": base},
+                "closed_at": closed_at, "merged_at": closed_at if merged else None}
 
-        pulls = {
-            "open": [pull("claude/open"), pull("fork", repo="someone/Example"),
-                     pull("claude/stacked", base="claude/base")],
-            "closed": [pull("claude/abandoned", "2026-12-01", sha="a"),
-                       pull("claude/reopened-and-merged", "2026-11-01", sha="b"),
-                       pull("claude/reopened-and-merged", "2026-12-01", merged=True, sha="c"),
-                       pull("claude/fork-closed", "2026-12-01", repo=None),
-                       pull("claude/fork-merged", "2026-12-01", merged=True, sha="f", repo="someone/Example"),
-                       pull("claude/stack-child", "2026-12-01", merged=True, sha="s", base="claude/stack-parent")],
+    def test_reads_open_heads_and_bases_and_closed_facts_per_candidate_head(self):
+        open_pulls = [
+            self.pull("claude/open"),
+            self.pull("fork", repo="someone/Example"),
+            self.pull("claude/stacked", base="claude/base"),
+        ]
+        closed_by_head = {
+            "claude/abandoned": [self.pull("claude/abandoned", "2026-12-01", sha="a")],
+            "claude/reopened-and-merged": [
+                self.pull("claude/reopened-and-merged", "2026-11-01", sha="b"),
+                self.pull("claude/reopened-and-merged", "2026-12-01", merged=True, sha="c"),
+            ],
+            "claude/fork-closed": [self.pull("claude/fork-closed", "2026-12-01", repo=None)],
+            "claude/fork-merged": [
+                self.pull("claude/fork-merged", "2026-12-01", merged=True, sha="f", repo="someone/Example"),
+            ],
+            "claude/stack-child": [
+                self.pull("claude/stack-child", "2026-12-01", merged=True, sha="s", base="claude/stack-parent"),
+            ],
         }
-        with unittest.mock.patch.object(cleanup, "pull_requests", lambda _repo, _token, state: pulls[state]):
+        queried_heads = []
+
+        def fake_pull_requests(_repo, _token, state, head=None):
+            if state == "open":
+                self.assertIsNone(head)
+                return open_pulls
+            self.assertEqual(state, "closed")
+            self.assertIsNotNone(head, "must query closed pull requests per branch head")
+            queried_heads.append(head)
+            return closed_by_head.get(head, [])
+
+        candidate_heads = list(closed_by_head)
+        with unittest.mock.patch.object(cleanup, "api_page", return_value=([], {"next": "p2", "last": "?page=9"})), \
+                unittest.mock.patch.object(cleanup, "pull_requests", fake_pull_requests):
             self.assertEqual(cleanup.open_pull_request_branches("Sottti/Example", "token"),
                              {"develop", "claude/open", "claude/stacked", "claude/base"})
-            open_names, abandoned, merged_heads = cleanup.pull_request_facts("Sottti/Example", "token", "develop")
-        self.assertEqual(open_names, {"develop", "claude/open", "claude/stacked", "claude/base"})
+            abandoned, merged_heads = cleanup.closed_pull_request_facts(
+                "Sottti/Example", "token", "develop", candidate_heads)
+        self.assertEqual(queried_heads, candidate_heads)
         self.assertEqual(abandoned, {"claude/abandoned": "a"})
         self.assertEqual(merged_heads, {("claude/reopened-and-merged", "c")})
+
+    def test_reuses_first_page_when_scanning_history_costs_less_than_querying_every_head(self):
+        url = cleanup.pulls_url("Sottti/Example", "closed")
+        first = [self.pull("a", "2026-12-01", sha="old"), self.pull("other", "2026-12-02")]
+        second = [self.pull("b", "2026-12-02", merged=True), self.pull("a", "2026-12-03", sha="new")]
+        pages = [(first, {"next": url + "&page=2", "last": url + "&page=2"}), (second, {})]
+        with unittest.mock.patch.object(cleanup, "api_page", side_effect=pages) as fetch:
+            facts = cleanup.closed_pull_request_facts("Sottti/Example", "token", "develop", ["a", "b", "c"])
+        self.assertEqual(fetch.call_args_list, [unittest.mock.call(url, "token"),
+                                               unittest.mock.call(url + "&page=2", "token")])
+        self.assertEqual(facts, ({"a": "new"}, {("b", "1")}))
+
+    def test_single_candidate_follows_filtered_pages_without_querying_all_history(self):
+        url = cleanup.pulls_url("Sottti/Example", "closed", "a")
+        pages = [([self.pull("a", "2026-12-01")], {"next": url + "&page=2"}),
+                 ([self.pull("a", "2026-12-02", merged=True)], {})]
+        with unittest.mock.patch.object(cleanup, "api_page", side_effect=pages) as fetch:
+            facts = cleanup.closed_pull_request_facts("Sottti/Example", "token", "develop", ["a", "a"])
+        self.assertEqual(fetch.call_args_list, [unittest.mock.call(url, "token"),
+                                               unittest.mock.call(url + "&page=2", "token")])
+        self.assertEqual(facts, ({}, {("a", "1")}))
+
+    def test_closed_pull_request_facts_skips_api_calls_for_empty_candidates(self):
+        with unittest.mock.patch.object(cleanup, "api_page", side_effect=AssertionError("called")):
+            self.assertEqual(cleanup.closed_pull_request_facts("Sottti/Example", "token", "develop", []),
+                             ({}, set()))
+
+    def test_pull_requests_url_encodes_head_branch_names(self):
+        urls = []
+
+        def fake_api_list(url, _token):
+            urls.append(url)
+            return []
+
+        with unittest.mock.patch.object(cleanup, "api_list", fake_api_list):
+            list(cleanup.pull_requests("Sottti/Example", "token", "open"))
+            list(cleanup.pull_requests("Sottti/Example", "token", "closed", head="feature/a+b #c?d&e%f"))
+            list(cleanup.pull_requests("Sottti/Example", "token", "closed", head="claude/odd\u00a0name"))
+        self.assertEqual(urls, [
+            "https://api.github.com/repos/Sottti/Example/pulls?state=open&per_page=100",
+            "https://api.github.com/repos/Sottti/Example/pulls?state=closed&per_page=100"
+            "&head=Sottti%3Afeature%2Fa%2Bb%20%23c%3Fd%26e%25f",
+            "https://api.github.com/repos/Sottti/Example/pulls?state=closed&per_page=100"
+            "&head=Sottti%3Aclaude%2Fodd%C2%A0name",
+        ])
