@@ -11,7 +11,8 @@ Local verification on the current candidate/base and independent review remain
 required before merge. Assess any review findings and top-level comments.
 Once every requirement is met, an agent merges a PR it opened without asking, as
 [CONTRIBUTING.md](../CONTRIBUTING.md#merging) describes.
-GitHub's conversation rule enforces resolved inline threads only.
+GitHub does not enforce any of this: the common [ruleset](ruleset.json) has no
+pull request rule, so resolve inline review threads yourself before merging.
 
 ## Default weekly-only Actions policy
 
@@ -29,12 +30,13 @@ weekly or post-merge CI. Android App Template retains advanced CodeQL analysis.
 Dependabot follows the separate [monthly maintenance policy](#monthly-dependency-updates). Other repositories
 do not inherit this execution policy from the shared templates.
 
-`Sottti/Web` has an owner-approved deploy exception (19 November and 10 December
-2026): each push to `develop` runs readiness verification before deploying to
-Firebase, and a failed check stops the deploy. See
-`Sottti/Web/.github/workflows/deploy-firebase.yml` and
-`Sottti/Web/.github/workflows/weekly-ci.yml` for the exact push-deploy and
-weekly script modes. It adds no required status check.
+`Sottti/Web` has an owner-approved deploy exception (19 November, 10 and 11 December
+2026): each push to `develop` builds the site, checks the build and deploys it to
+Firebase. `land` runs readiness lite before each landing, so the deploy first runs the
+full checks, without the visual tests, only when it cannot confirm that every commit
+since the last successful deploy passed `land`'s check, as after a Dependabot merge. A failed
+check stops the deploy. Its weekly run calls readiness full. It adds no required status
+check. Its `.github/workflows/deploy-firebase.yml` has the exact steps.
 
 Do not require CI status checks on protected branches: weekly results do not
 validate each PR. Remove overlapping CI requirements from every effective
@@ -51,20 +53,19 @@ the exact tested SHA and any remaining limitations.
 
 Dependabot version updates are enabled only for the nine repositories below.
 They check on the first day of each month in Europe/Madrid, independently of
-weekly CI. New or changed configuration may also trigger an initial check. See
-each repository's `.github/dependabot.yml` for its active package ecosystems.
+weekly CI. New or changed configuration may also trigger an initial check.
 
-| Repository | Local time |
-| --- | --- |
-| .github | 03:17 |
-| Agent-Workflows | 03:17 |
-| Android-Interview-Practice | 03:17 |
-| Android-App-Template | 03:17 |
-| Morylia | 08:30 / 09:00 |
-| Morylia-Dashboard | 03:17 |
-| Morylia-Dashboard-Data | 03:17 |
-| RollerCoasters | 03:17 |
-| Web | 03:17 |
+| Repository | Ecosystems | Local time |
+| --- | --- | --- |
+| .github | GitHub Actions | 03:17 |
+| Agent-Workflows | GitHub Actions | 03:17 |
+| Android-Interview-Practice | npm/pnpm, GitHub Actions | 03:17 |
+| Android-App-Template | Gradle, GitHub Actions | 03:17 |
+| Morylia | Gradle / GitHub Actions | 08:30 / 09:00 |
+| Morylia-Dashboard | GitHub Actions | 03:17 |
+| Morylia-Dashboard-Data | GitHub Actions | 03:17 |
+| RollerCoasters | Gradle, GitHub Actions | 03:17 |
+| Web | Root application npm, GitHub Actions | 03:17 |
 
 Standard-runner Dependabot maintenance is an explicit allowed exception to the
 Actions restriction. GitHub does not charge these update jobs against included
@@ -116,9 +117,8 @@ or replace them with fixed UTC times.
 
 Web runs ten minutes after the others. The 00:38 workflows start about 21
 jobs together, above GitHub Free's 20-concurrent-job cap, and Web's
-visual shards share one 25-minute budget that queueing would consume (see
-`Sottti/Web/.github/workflows/weekly-ci.yml` for the live shard matrix size).
-Keep Web offset rather than aligning it with the 00:38 slot.
+visual shards share one 25-minute budget that queueing would consume. Keep
+Web offset rather than aligning it with the 00:38 slot.
 
 The seven historical repositories marked **No automation** are exceptions
 to the weekly/manual policy: disable GitHub Actions and Dependabot entirely.
@@ -172,6 +172,10 @@ default checkout of its merge revision. Manual runs execute only from trusted
 python3 -m unittest discover -s tests
 python3 scripts/validate_repository.py
 ```
+
+Locally, `./tools/readiness_check.sh` runs both, and both need `ruby` on
+`PATH` to read the YAML files. Local and manual results apply only to the tested
+revision; neither substitutes for the actual PR check result.
 
 The single standard Ubuntu job needs only read access to repository contents.
 It uses no secrets or `pull_request_target`, never runs on pushes or after
