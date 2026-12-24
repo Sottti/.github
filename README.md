@@ -30,10 +30,9 @@ of these defaults; its agents read that repository's templates instead.
 
 ## Shared pull request template
 
-Pull requests are not the default (owner, 10 December 2026): day-to-day changes
-land straight on `develop` (see [CONTRIBUTING.md](CONTRIBUTING.md#protected-branches-and-landing-requirements)).
-The template still applies to the pull requests that exist: Dependabot's, a
-documented repository exception, and any the owner explicitly asks for.
+See [CONTRIBUTING.md](CONTRIBUTING.md#protected-branches-and-landing-requirements)
+for when pull requests are used; when a pull request is opened, this template
+applies.
 
 The [pull request template](.github/pull_request_template.md) asks for a
 Summary of the delivered change and Verification with actual results and the
@@ -88,19 +87,21 @@ own applicable agent entrypoint. Agents following that guidance read the shared
 title rules and selected template before composing a title or body, including
 when creating through an API that does not populate templates automatically.
 
-## Branch protection
+## Branch protection and CI policy
 
-[Branch protection](branch-protection/README.md) owns the shared merge policy,
-the weekly validation timetable, the approved PR-validation exceptions and
-the setup step for new repositories.
-Rulesets and workflows are repository settings and files; GitHub does not
-inherit them from this defaults repository.
+[Branch protection](branch-protection/README.md) owns the common branch
+protection ruleset policy and the setup checklist for new repositories.
+[CI execution policy](docs/ci-execution-policy.md) owns the account-wide CI
+execution policy, approved exceptions, and maintenance timetables, and
+[repository validation](docs/repository-validation.md) owns `Sottti/.github`
+validation and manual recovery. Rulesets and workflows are repository settings
+and files; GitHub does not inherit them from this defaults repository.
 
 ## Shared branch cleanup
 
-[actions/branch-cleanup](actions/branch-cleanup/action.yml) is a composite
+[actions/branch-cleanup](actions/branch-cleanup/README.md) is a composite
 action that every active repository calls weekly to delete merged, abandoned
-and stale branches. [CONTRIBUTING.md](CONTRIBUTING.md#branch-cleanup) describes
+and stale branches. Its [README](actions/branch-cleanup/README.md) documents
 its rules, inputs and caller workflow, and the
-[branch cleanup timetable](branch-protection/README.md#branch-cleanup-timetable)
+[branch cleanup timetable](docs/ci-execution-policy.md#branch-cleanup-timetable)
 gives the shared slot.

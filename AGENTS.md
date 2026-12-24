@@ -22,26 +22,25 @@ read, report that limitation instead of silently assuming a local copy is curren
 
 ## Validation and delivery
 
-Read the shared CI policy in `CONTRIBUTING.md` and
-`branch-protection/README.md`. This repository is the owner-approved exception:
-run its existing validation on every PR and on explicit manual dispatch from
-`develop`, cancel superseded PR runs, and use no weekly or post-merge run.
-The weekly branch cleanup is not validation and is the one scheduled workflow.
-Run applicable local checks and obtain independent review, then push straight
-to `develop`. Never open a pull request (owner, 10 December 2026). If work is blocked or incomplete, stop and tell the owner instead. Pull requests that Dependabot opens itself may still be reviewed and merged. Do not add required CI status
-gates or revive retired restoration instructions. Other repositories retain
-their own approved PR, weekly, manual-only or no-automation policy; shared
-templates do not enable their CI.
+Follow the landing and peer-review rules in
+[CONTRIBUTING.md](CONTRIBUTING.md#protected-branches-and-landing-requirements),
+the account-wide CI policy and PR-validation exception in
+[docs/ci-execution-policy.md](docs/ci-execution-policy.md), and the
+`Sottti/.github` local validation and manual recovery steps in
+[docs/repository-validation.md](docs/repository-validation.md).
+
+For this repository:
+
+- Run `python3 -m unittest discover -s tests` and
+  `python3 scripts/validate_repository.py` locally before landing.
+- Keep `ci.yml` scoped to PRs and manual dispatch on `develop`, and keep
+  `branch-cleanup.yml` as the only scheduled workflow.
+- Do not add required CI status gates or revive retired restoration
+  instructions. Shared templates here do not enable CI in other repositories.
 
 ## Second opinions
 
-Second opinions from other models run only on the owner's Mac, through the
-[`second-opinion` skill](https://github.com/Sottti/Agent-Workflows/blob/develop/skills/second-opinion/SKILL.md), when the user asks for one or a big
-plan or hard decision needs one. A session running elsewhere, such as a cloud
-session, hands the work to a local session on the Mac: in a Claude Project, ask
-the coordinator to start one, or start it yourself if you are the coordinator.
-Push any code under review first. The brief names `Sottti/.github`, the branch or
-commit, the plan and the questions, and asks for both answers in full. Treat the
-answers as input, and bring any disagreement that would change the plan to the
-owner. If no local session can be started, say so; never ask other models
-instead.
+Second opinions from other models run only on the owner's Mac through the
+[`second-opinion` skill](https://github.com/Sottti/Agent-Workflows/blob/develop/skills/second-opinion/SKILL.md).
+If a session runs away from the Mac (such as a cloud session), follow the
+handoff protocol in that skill and identify `Sottti/.github` as the repository.
