@@ -11,7 +11,8 @@ Local verification on the current candidate/base and independent review remain
 required before merge. Assess any review findings and top-level comments.
 Once every requirement is met, an agent merges a PR it opened without asking, as
 [CONTRIBUTING.md](../CONTRIBUTING.md#merging) describes.
-GitHub's conversation rule enforces resolved inline threads only.
+GitHub does not enforce any of this: the common [ruleset](ruleset.json) has no
+pull request rule, so resolve inline review threads yourself before merging.
 
 ## Default weekly-only Actions policy
 
@@ -54,7 +55,7 @@ weekly CI. New or changed configuration may also trigger an initial check.
 | Repository | Ecosystems | Local time |
 | --- | --- | --- |
 | .github | GitHub Actions | 03:17 |
-| Agent-Workflows | pip checker requirements, GitHub Actions | 03:17 |
+| Agent-Workflows | GitHub Actions | 03:17 |
 | Android-Interview-Practice | npm/pnpm, GitHub Actions | 03:17 |
 | Android-App-Template | Gradle, GitHub Actions | 03:17 |
 | Morylia | Gradle / GitHub Actions | 08:30 / 09:00 |
@@ -168,6 +169,10 @@ default checkout of its merge revision. Manual runs execute only from trusted
 python3 -m unittest discover -s tests
 python3 scripts/validate_repository.py
 ```
+
+Locally, `./tools/readiness_check.sh` runs both, and both need `ruby` on
+`PATH` to read the YAML files. Local and manual results apply only to the tested
+revision; neither substitutes for the actual PR check result.
 
 The single standard Ubuntu job needs only read access to repository contents.
 It uses no secrets or `pull_request_target`, never runs on pushes or after

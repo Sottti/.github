@@ -242,9 +242,3 @@ Local verification and independent review remain required; weekly failures
 can first reveal regressions after merge. A weekly or manual result proves
 only its recorded source revision, not an individual PR. Report skipped,
 cancelled, failed and runner/billing admission failures distinctly.
-
-For this repository, run `python3 -m unittest discover -s tests` and
-`python3 scripts/validate_repository.py` locally. Hosted validation retains
-both commands on the PR merge revision, or trusted `develop` for explicit
-manual dispatch. Local and manual results apply only to the tested revision;
-neither substitutes for the actual PR check result.

@@ -27,8 +27,10 @@ Read the shared CI policy in `CONTRIBUTING.md` and
 run its existing validation on every PR and on explicit manual dispatch from
 `develop`, cancel superseded PR runs, and use no weekly or post-merge run.
 The weekly branch cleanup is not validation and is the one scheduled workflow.
-Run applicable local checks and obtain independent review, then push straight
-to `develop`. Never open a pull request (owner, 10 December 2026). If work is blocked or incomplete, stop and tell the owner instead. Pull requests that Dependabot opens itself may still be reviewed and merged. Do not add required CI status
+Obtain independent review, then land straight on `develop` with the shared
+`land` skill (`skills/land/scripts/land.py` in `Sottti/Agent-Workflows`), never
+with a plain `git push`. It runs this repository's check,
+`./tools/readiness_check.sh`, before it pushes. Never open a pull request (owner, 10 December 2026). If work is blocked or incomplete, stop and tell the owner instead. Pull requests that Dependabot opens itself may still be reviewed and merged. Do not add required CI status
 gates or revive retired restoration instructions. Other repositories retain
 their own approved PR, weekly, manual-only or no-automation policy; shared
 templates do not enable their CI.
