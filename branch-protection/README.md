@@ -30,9 +30,11 @@ Dependabot follows the separate [monthly maintenance policy](#monthly-dependency
 do not inherit this execution policy from the shared templates.
 
 `Sottti/Web` has an owner-approved deploy exception (19 November and 10 December
-2026): each push to `develop` runs its readiness check (`tools/readiness_check.sh lite`)
-and then deploys to Firebase; a failed check stops the deploy. Its weekly run calls
-readiness full. It adds no required status check.
+2026): each push to `develop` runs readiness verification before deploying to
+Firebase, and a failed check stops the deploy. See
+`Sottti/Web/.github/workflows/deploy-firebase.yml` and
+`Sottti/Web/.github/workflows/weekly-ci.yml` for the exact push-deploy and
+weekly script modes. It adds no required status check.
 
 Do not require CI status checks on protected branches: weekly results do not
 validate each PR. Remove overlapping CI requirements from every effective
@@ -49,19 +51,20 @@ the exact tested SHA and any remaining limitations.
 
 Dependabot version updates are enabled only for the nine repositories below.
 They check on the first day of each month in Europe/Madrid, independently of
-weekly CI. New or changed configuration may also trigger an initial check.
+weekly CI. New or changed configuration may also trigger an initial check. See
+each repository's `.github/dependabot.yml` for its active package ecosystems.
 
-| Repository | Ecosystems | Local time |
-| --- | --- | --- |
-| .github | GitHub Actions | 03:17 |
-| Agent-Workflows | pip checker requirements, GitHub Actions | 03:17 |
-| Android-Interview-Practice | npm/pnpm, GitHub Actions | 03:17 |
-| Android-App-Template | Gradle, GitHub Actions | 03:17 |
-| Morylia | Gradle / GitHub Actions | 08:30 / 09:00 |
-| Morylia-Dashboard | GitHub Actions | 03:17 |
-| Morylia-Dashboard-Data | GitHub Actions | 03:17 |
-| RollerCoasters | Gradle, GitHub Actions | 03:17 |
-| Web | Root application npm, GitHub Actions | 03:17 |
+| Repository | Local time |
+| --- | --- |
+| .github | 03:17 |
+| Agent-Workflows | 03:17 |
+| Android-Interview-Practice | 03:17 |
+| Android-App-Template | 03:17 |
+| Morylia | 08:30 / 09:00 |
+| Morylia-Dashboard | 03:17 |
+| Morylia-Dashboard-Data | 03:17 |
+| RollerCoasters | 03:17 |
+| Web | 03:17 |
 
 Standard-runner Dependabot maintenance is an explicit allowed exception to the
 Actions restriction. GitHub does not charge these update jobs against included
@@ -112,9 +115,10 @@ or replace them with fixed UTC times.
 | SpaceX-Rocket-Launches | No automation | — |
 
 Web runs ten minutes after the others. The 00:38 workflows start about 21
-jobs together, above GitHub Free's 20-concurrent-job cap, and Web's eight
-visual shards share one 25-minute budget that queueing would consume. Keep
-Web offset rather than aligning it with the 00:38 slot.
+jobs together, above GitHub Free's 20-concurrent-job cap, and Web's
+visual shards share one 25-minute budget that queueing would consume (see
+`Sottti/Web/.github/workflows/weekly-ci.yml` for the live shard matrix size).
+Keep Web offset rather than aligning it with the 00:38 slot.
 
 The seven historical repositories marked **No automation** are exceptions
 to the weekly/manual policy: disable GitHub Actions and Dependabot entirely.
