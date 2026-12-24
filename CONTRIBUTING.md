@@ -127,80 +127,17 @@ whenever a cloud route exists. Use the owner's Mac only when it is the only opti
 
 ### Branch cleanup
 
-Every active repository runs the shared
-[Branch cleanup action](actions/branch-cleanup/action.yml) weekly. A fix to the
-rules is made once, there. It deletes a branch when:
-
-1. its head is already in the base branch;
-2. merging it into the base changes nothing, which is how a branch that `land`
-   squashed looks;
-3. a pull request merged it into the base at its current head, which is how a squash- or
-   rebase-merged branch looks once the base has moved on (owner, 10 December 2026);
-4. its latest pull request was closed without merging, at its current head;
-5. it is a `dependabot/` branch with no open pull request, whatever its age
-   beyond the hour Dependabot may take to open one (owner, 10 December 2026); or
-6. it has had no commit for 30 days, merged or not, whatever its name (owner,
-   10 December 2026).
-
-The base, the repository's extra keep patterns, if any, and every
-branch an open pull request uses, as head or as base, always stay. The run judges
-against the latest base, fetched just before the check. A branch whose content
-check fails, such as one with unrelated history, can then go only for its age or a
-pull request merged at its head. Each deletion leases the head it was judged at, so
-a branch that moved since the check stays, and the open pull requests are read again
-just before each batch of deletions, so a branch one started using since the check
-stays too. The log names each deleted branch's SHA: `git push origin
-<sha>:refs/heads/<name>` restores it, as does the Restore branch button on its pull
-request. A restored branch has the same head and age, so the next run deletes it
-again unless it gets a new commit, an open pull request or a `keep` pattern.
-
-The action first lists the branches and open pull requests through the API.
-When every branch always stays, it ends there, without a checkout. Otherwise it checks out every branch
-without blobs, which needs the default credentials because the deletions push.
-
-| Input | Default | Meaning |
-| --- | --- | --- |
-| `base` | `develop` | The branch that work lands on |
-| `keep` | none | Extra patterns that always stay, one per line, such as `release/*` |
-| `stale-days` | `30` | Days without a commit before any branch that does not always stay goes |
-| `dry-run` | `false` | `true` lists what would go and deletes nothing |
-| `token` | `github.token` | Reads pull requests and pushes the deletions |
-
-Each repository keeps a short caller workflow with what cannot be shared: its
-shared `schedule` slot from the [branch cleanup timetable](branch-protection/README.md#branch-cleanup-timetable),
-a `workflow_dispatch` whose `dry_run` defaults to `true`, its repository guard,
-`contents: write` and `pull-requests: read`, `timeout-minutes: 10`, a
-`branch-cleanup` concurrency group that does not cancel a running cleanup, and
-its own inputs, if any, such as a `keep` pattern. No repository keeps one now. Pin the action
-by full commit SHA with a `# develop` comment. Dependabot's `github-actions`
-updates should propose a newer SHA; after a change to the action, check that
-they do, and otherwise bump each caller's pin by hand. The caller has no
-checkout step of its own.
-
-```yaml
-      - uses: Sottti/.github/actions/branch-cleanup@<full SHA> # develop
-        with:
-          dry-run: ${{ inputs.dry_run || false }}
-```
-
-Before the first scheduled run in a new repository, run the script locally as a
-dry run in a fresh clone, with the same inputs as environment variables (`BASE`,
-`KEEP`, `STALE_DAYS`), and check its list:
-
-```sh
-git clone --filter=blob:none https://github.com/Sottti/<repository> && cd <repository>
-GITHUB_TOKEN=$(gh auth token) GITHUB_REPOSITORY=Sottti/<repository> KEEP='<keep patterns>' \
-  python3 <.github checkout>/actions/branch-cleanup/branch_cleanup.py --dry-run
-```
+Every active repository runs the shared weekly branch cleanup to remove merged,
+abandoned and stale branches. See the [branch cleanup action
+README](actions/branch-cleanup/README.md) for deletion rules, inputs, caller
+workflow setup and local dry-run instructions, and the [branch cleanup
+timetable](branch-protection/README.md#branch-cleanup-timetable) for the shared
+schedule slot.
 
 ## Merging
 
-Pull requests are not the default (owner, 10 December 2026): day-to-day changes land
-straight on `develop` with the `land` skill, as
-[Protected branches and landing requirements](#protected-branches-and-landing-requirements)
-says. This section covers the pull requests that still exist: Dependabot's, a
-documented repository exception such as Morylia-Dashboard-Data's readiness
-pull request, and any the owner explicitly asks for.
+This section applies only to pull requests allowed under
+[Protected branches and landing requirements](#protected-branches-and-landing-requirements).
 
 When a pull request you opened meets every merge requirement in this guide,
 merge it yourself without asking. That means applicable local verification
@@ -220,31 +157,9 @@ you opened, not Dependabot or other contributors' pull requests.
 
 ## CI execution
 
-The owner-approved policy is zero automatic Actions or CI on PR creation,
-updates, pushes or merges, including comment, merge-group, workflow-run and
-automatic reusable-workflow caller chains. Retain useful coverage weekly in
-the [approved timetable](branch-protection/README.md#weekly-timetable), or on
-explicit manual dispatch. Do not add CI where no meaningful check exists.
-
-**PR-validation exceptions: `Sottti/.github`, `Sottti/Android-App-Template`
-and `Sottti/RollerCoasters`.** These public repositories run their existing
-validation on every PR and allow manual dispatch from `develop`. They cancel
-superseded PR runs and have no weekly or post-merge CI. Android App Template
-also runs its existing advanced CodeQL analysis on PRs. Dependabot version
-updates use the separate [monthly maintenance policy](branch-protection/README.md#monthly-dependency-updates). These exceptions do not enable
-PR CI in other repositories that use the shared templates.
-
-There are no required per-PR CI status gates. For weekly-only repositories,
-do not wait for nonexistent PR checks. For the approved PR-validation exceptions, inspect the actual PR
-check results. Do not create dummy successful jobs or restore retired CI
-requirements.
-Local verification and independent review remain required; weekly failures
-can first reveal regressions after merge. A weekly or manual result proves
-only its recorded source revision, not an individual PR. Report skipped,
-cancelled, failed and runner/billing admission failures distinctly.
-
-For this repository, run `python3 -m unittest discover -s tests` and
-`python3 scripts/validate_repository.py` locally. Hosted validation retains
-both commands on the PR merge revision, or trusted `develop` for explicit
-manual dispatch. Local and manual results apply only to the tested revision;
-neither substitutes for the actual PR check result.
+[Branch protection and CI execution](branch-protection/README.md) owns the
+weekly-only Actions policy, the approved PR-validation exceptions, the
+[weekly timetable](branch-protection/README.md#weekly-timetable) and the
+[monthly dependency update policy](branch-protection/README.md#monthly-dependency-updates).
+There are no required per-PR CI status gates; follow the target repository's
+local verification guidance and obtain independent peer review before landing.

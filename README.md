@@ -30,10 +30,8 @@ of these defaults; its agents read that repository's templates instead.
 
 ## Shared pull request template
 
-Pull requests are not the default (owner, 10 December 2026): day-to-day changes
-land straight on `develop` (see [CONTRIBUTING.md](CONTRIBUTING.md#protected-branches-and-landing-requirements)).
-The template still applies to the pull requests that exist: Dependabot's, a
-documented repository exception, and any the owner explicitly asks for.
+This template applies only to pull requests allowed under
+[CONTRIBUTING.md](CONTRIBUTING.md#protected-branches-and-landing-requirements).
 
 The [pull request template](.github/pull_request_template.md) asks for a
 Summary of the delivered change and Verification with actual results and the
@@ -98,9 +96,22 @@ inherit them from this defaults repository.
 
 ## Shared branch cleanup
 
-[actions/branch-cleanup](actions/branch-cleanup/action.yml) is a composite
-action that every active repository calls weekly to delete merged, abandoned
-and stale branches. [CONTRIBUTING.md](CONTRIBUTING.md#branch-cleanup) describes
-its rules, inputs and caller workflow, and the
+[actions/branch-cleanup](actions/branch-cleanup/README.md) is a composite
+action ([action.yml](actions/branch-cleanup/action.yml)) that every active
+repository calls weekly to delete merged, abandoned and stale branches; the
 [branch cleanup timetable](branch-protection/README.md#branch-cleanup-timetable)
 gives the shared slot.
+
+## Local verification
+
+Run this repository's validation suite locally before landing changes:
+
+```sh
+python3 -m unittest discover -s tests
+python3 scripts/validate_repository.py
+```
+
+Hosted validation in `.github/workflows/ci.yml` runs both commands on the PR
+merge revision or on trusted `develop` via manual dispatch. Local and manual
+results apply only to the tested revision and do not substitute for the actual
+PR check result.
