@@ -30,10 +30,13 @@ weekly or post-merge CI. Android App Template retains advanced CodeQL analysis.
 Dependabot follows the separate [monthly maintenance policy](#monthly-dependency-updates). Other repositories
 do not inherit this execution policy from the shared templates.
 
-`Sottti/Web` has an owner-approved deploy exception (19 November and 10 December
-2026): each push to `develop` runs its readiness check (`tools/readiness_check.sh lite`)
-and then deploys to Firebase; a failed check stops the deploy. Its weekly run calls
-readiness full. It adds no required status check.
+`Sottti/Web` has an owner-approved deploy exception (19 November, 10 and 11 December
+2026): each push to `develop` builds the site, checks the build and deploys it to
+Firebase. `land` runs readiness lite before each landing, so the deploy first runs the
+full checks, without the visual tests, only when it cannot confirm that every commit
+since the last successful deploy passed `land`'s check, as after a Dependabot merge. A failed
+check stops the deploy. Its weekly run calls readiness full. It adds no required status
+check. Its `.github/workflows/deploy-firebase.yml` has the exact steps.
 
 Do not require CI status checks on protected branches: weekly results do not
 validate each PR. Remove overlapping CI requirements from every effective
@@ -113,7 +116,7 @@ or replace them with fixed UTC times.
 | SpaceX-Rocket-Launches | No automation | — |
 
 Web runs ten minutes after the others. The 00:38 workflows start about 21
-jobs together, above GitHub Free's 20-concurrent-job cap, and Web's eight
+jobs together, above GitHub Free's 20-concurrent-job cap, and Web's
 visual shards share one 25-minute budget that queueing would consume. Keep
 Web offset rather than aligning it with the 00:38 slot.
 

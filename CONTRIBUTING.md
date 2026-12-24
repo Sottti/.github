@@ -145,8 +145,9 @@ rules is made once, there. It deletes a branch when:
 The base, the repository's extra keep patterns, if any, and every
 branch an open pull request uses, as head or as base, always stay. The run judges
 against the latest base, fetched just before the check. A branch whose content
-check fails, such as one with unrelated history, can then go only for its age or a
-pull request merged at its head. Each deletion leases the head it was judged at, so
+check fails, such as one with unrelated history, can then go only under rules 3, 5
+and 6; a pull request closed without merging is not enough. Each deletion leases
+the head it was judged at, so
 a branch that moved since the check stays, and the open pull requests are read again
 just before each batch of deletions, so a branch one started using since the check
 stays too. The log names each deleted branch's SHA: `git push origin
@@ -171,7 +172,8 @@ shared `schedule` slot from the [branch cleanup timetable](branch-protection/REA
 a `workflow_dispatch` whose `dry_run` defaults to `true`, its repository guard,
 `contents: write` and `pull-requests: read`, `timeout-minutes: 10`, a
 `branch-cleanup` concurrency group that does not cancel a running cleanup, and
-its own inputs, if any, such as a `keep` pattern. No repository keeps one now. Pin the action
+its own inputs, if any, such as the `keep: land-coordination` in `Sottti/Web`.
+Pin the action
 by full commit SHA with a `# develop` comment. Dependabot's `github-actions`
 updates should propose a newer SHA; after a change to the action, check that
 they do, and otherwise bump each caller's pin by hand. The caller has no
