@@ -137,7 +137,7 @@ linked from [shared policy #13](https://github.com/Sottti/.github/issues/13).
 ## Branch cleanup timetable
 
 Cloud sessions can push branches but cannot delete them, so every active
-repository runs the shared [branch cleanup](../CONTRIBUTING.md#branch-cleanup)
+repository runs the shared [branch cleanup](../actions/branch-cleanup/README.md)
 once a week, outside the validation timetable above and in addition to its
 validation policy (owner, 10 December 2026). This includes the PR-and-manual
 repositories. Each run is one short job, and a repository with nothing to clean

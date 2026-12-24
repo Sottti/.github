@@ -100,7 +100,7 @@ inherit them from this defaults repository.
 
 [actions/branch-cleanup](actions/branch-cleanup/action.yml) is a composite
 action that every active repository calls weekly to delete merged, abandoned
-and stale branches. [CONTRIBUTING.md](CONTRIBUTING.md#branch-cleanup) describes
+and stale branches. Its [README](actions/branch-cleanup/README.md) describes
 its rules, inputs and caller workflow, and the
 [branch cleanup timetable](branch-protection/README.md#branch-cleanup-timetable)
 gives the shared slot.

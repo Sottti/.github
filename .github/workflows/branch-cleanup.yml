@@ -2,7 +2,7 @@ name: Branch cleanup
 
 # Cloud sessions can push branches but cannot delete them, so this deletes the branches whose
 # work is done or abandoned (owner, 10 December 2026). The shared action in Sottti/.github owns
-# the rules: https://github.com/Sottti/.github/blob/develop/CONTRIBUTING.md#branch-cleanup
+# the rules: https://github.com/Sottti/.github/blob/develop/actions/branch-cleanup/README.md
 "on":
   schedule:
     - cron: '30 3 * * 0'

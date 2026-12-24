@@ -12,6 +12,7 @@ REQUIRED_FILES = [
     '.github/ISSUE_TEMPLATE/config.yml', 'branch-protection/README.md',
     'branch-protection/ruleset.json', '.github/workflows/ci.yml', '.github/workflows/branch-cleanup.yml',
     'actions/branch-cleanup/action.yml', 'actions/branch-cleanup/branch_cleanup.py',
+    'actions/branch-cleanup/README.md',
 ]
 BRANCH_CLEANUP_INPUTS = {'base', 'keep', 'stale-days', 'dry-run', 'token'}
 
@@ -94,7 +95,7 @@ def validate_workflow(workflow):
 def validate_action(action):
     """Every repository runs the shared branch cleanup with write access, so keep it small and closed."""
     require(set(action.get('inputs', {})) == BRANCH_CLEANUP_INPUTS,
-            'Change the branch cleanup inputs together with the CONTRIBUTING.md table')
+            'Change the branch cleanup inputs together with the table in its README.md')
     runs = action.get('runs', {})
     require(runs.get('using') == 'composite', 'The branch cleanup is a composite action')
     steps = runs.get('steps', [])
