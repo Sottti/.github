@@ -104,3 +104,24 @@ and stale branches. [CONTRIBUTING.md](CONTRIBUTING.md#branch-cleanup) describes
 its rules, inputs and caller workflow, and the
 [branch cleanup timetable](branch-protection/README.md#branch-cleanup-timetable)
 gives the shared slot.
+
+## Local validation
+
+Validate changes to this repository locally by running `./tools/readiness_check.sh`,
+which runs both retained checks:
+
+```sh
+./tools/readiness_check.sh
+```
+
+You can also run the individual commands directly:
+
+```sh
+python3 -m unittest discover -s tests
+python3 scripts/validate_repository.py
+```
+
+Local validation requires `python3` and `ruby` on `PATH`
+(`scripts/validate_repository.py` invokes `ruby` to parse repository YAML
+files). Hosted validation in `.github/workflows/ci.yml` retains both commands
+on pull requests and on explicit manual dispatch from trusted `develop`.
