@@ -36,6 +36,22 @@ class RepositoryValidationTest(unittest.TestCase):
     def test_current_repository_is_valid(self):
         validate_tree(self.root)
 
+    def test_unsafe_and_non_mapping_yaml_is_rejected(self):
+        for text, message in (('value: !ruby/object:Object {}\n', 'Invalid YAML in sample.yml'),
+                              ('- one\n', 'Expected a YAML mapping in sample.yml'),
+                              ('', 'Expected a YAML mapping in sample.yml')):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, message):
+                parse_yaml(text, 'sample.yml')
+
+    def test_repeated_yaml_runs_ruby_once_and_returns_separate_values(self):
+        validate_repository.run_ruby_yaml.cache_clear()
+        with mock.patch.object(
+            validate_repository, '_query_yaml_worker', wraps=validate_repository._query_yaml_worker
+        ) as query:
+            parse_yaml('jobs: {verify: {}}\n', 'first.yml')['jobs'].clear()
+            self.assertEqual(parse_yaml('jobs: {verify: {}}\n', 'second.yml'), {'jobs': {'verify': {}}})
+        self.assertEqual(query.call_count, 1)
+
     def test_invalid_community_configuration_yaml_is_rejected(self):
         (self.root / '.github/ISSUE_TEMPLATE/config.yml').write_text('blank_issues_enabled: [\n')
         with self.assertRaisesRegex(ValueError, 'Invalid YAML'):
@@ -212,6 +228,7 @@ class RepositoryValidationTest(unittest.TestCase):
                 validate_action(action)
 
     def test_parse_yaml_rejects_invalid_untrusted_and_non_mapping_without_breaking_worker(self):
+        validate_repository.run_ruby_yaml.cache_clear()
         self.assertEqual(parse_yaml('before: true\n', 'before.yml'), {'before': True})
         worker_pid = validate_repository._yaml_worker.pid
 
@@ -229,6 +246,7 @@ class RepositoryValidationTest(unittest.TestCase):
         self.assertEqual(validate_repository._yaml_worker.pid, worker_pid)
 
     def test_parse_yaml_and_validate_tree_reuse_single_ruby_worker(self):
+        validate_repository.run_ruby_yaml.cache_clear()
         validate_repository._close_yaml_worker()
         with mock.patch.object(
             validate_repository.subprocess, 'Popen', wraps=subprocess.Popen
@@ -241,6 +259,7 @@ class RepositoryValidationTest(unittest.TestCase):
         self.assertEqual(mock_popen.call_count, 1)
 
     def test_parse_yaml_recovers_after_unexpected_worker_exit(self):
+        validate_repository.run_ruby_yaml.cache_clear()
         self.assertEqual(parse_yaml('initial: true\n', 'initial.yml'), {'initial': True})
         old_worker = validate_repository._yaml_worker
         old_worker.terminate()

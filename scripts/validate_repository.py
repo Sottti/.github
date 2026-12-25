@@ -1,6 +1,7 @@
 """Validate the shared files and the documented protected-branch contract."""
 
 import atexit
+from functools import lru_cache
 import json
 from pathlib import Path
 import re
@@ -81,7 +82,7 @@ def _get_yaml_worker():
     return _yaml_worker
 
 
-def _query_yaml_worker(text, name):
+def _query_yaml_worker(text):
     payload = json.dumps(text) + '\n'
     last_error = ''
     for attempt in range(2):
@@ -95,21 +96,31 @@ def _query_yaml_worker(text, name):
             _close_yaml_worker()
             if attempt == 0:
                 continue
-            raise ValueError(f'Invalid YAML in {name}: {last_error}') from exc
+            raise RuntimeError(last_error) from exc
         if response_line:
-            return json.loads(response_line)
+            return response_line
         stderr = worker.stderr.read().strip() if worker.stderr is not None else ''
         last_error = stderr or 'YAML worker exited unexpectedly'
         _close_yaml_worker()
         if attempt == 0:
             continue
-    raise ValueError(f'Invalid YAML in {name}: {last_error}')
+    raise RuntimeError(last_error)
+
+
+@lru_cache(maxsize=None)
+def run_ruby_yaml(text):
+    # Ruby/Psych is available in the standard GitHub-hosted Ubuntu image.
+    # Safe loading rejects malformed YAML and untrusted object tags.
+    # Starting Ruby is slow and the tests parse the same files many times,
+    # so reuse one persistent worker and cache its JSON response per text.
+    return _query_yaml_worker(text)
 
 
 def parse_yaml(text, name):
-    # Ruby/Psych is available in the standard GitHub-hosted Ubuntu image.
-    # Safe loading rejects malformed YAML and untrusted object tags.
-    response = _query_yaml_worker(text, name)
+    try:
+        response = json.loads(run_ruby_yaml(text))
+    except RuntimeError as exc:
+        raise ValueError(f'Invalid YAML in {name}: {exc}') from exc
     require(response.get('ok'), f"Invalid YAML in {name}: {str(response.get('error', '')).strip()}")
     value = response.get('value')
     require(isinstance(value, dict), f'Expected a YAML mapping in {name}')
