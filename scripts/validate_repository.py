@@ -1,5 +1,6 @@
 """Validate the shared files and the documented protected-branch contract."""
 
+import atexit
 import json
 from pathlib import Path
 import re
@@ -16,21 +17,101 @@ REQUIRED_FILES = [
 ]
 BRANCH_CLEANUP_INPUTS = {'base', 'keep', 'stale-days', 'dry-run', 'token'}
 
+_YAML_WORKER_SCRIPT = """
+STDOUT.sync = true
+STDIN.each_line do |line|
+  begin
+    value = YAML.safe_load(JSON.parse(line))
+    STDOUT.puts(JSON.generate({ ok: true, value: value }))
+  rescue Psych::SyntaxError, StandardError => e
+    STDOUT.puts(JSON.generate({ ok: false, error: e.message }))
+  end
+end
+"""
+_yaml_worker = None
+
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
 
 
+def _close_yaml_worker():
+    global _yaml_worker
+    worker = _yaml_worker
+    _yaml_worker = None
+    if worker is None:
+        return
+    try:
+        if worker.stdin is not None:
+            try:
+                worker.stdin.close()
+            except OSError:
+                pass
+        try:
+            worker.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            worker.kill()
+            worker.wait()
+    finally:
+        for stream in (worker.stdout, worker.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+
+
+atexit.register(_close_yaml_worker)
+
+
+def _get_yaml_worker():
+    global _yaml_worker
+    if _yaml_worker is None or _yaml_worker.poll() is not None:
+        if _yaml_worker is not None:
+            _close_yaml_worker()
+        _yaml_worker = subprocess.Popen(
+            ['ruby', '-ryaml', '-rjson', '-e', _YAML_WORKER_SCRIPT],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding='utf-8',
+        )
+    return _yaml_worker
+
+
+def _query_yaml_worker(text, name):
+    payload = json.dumps(text) + '\n'
+    last_error = ''
+    for attempt in range(2):
+        worker = _get_yaml_worker()
+        try:
+            worker.stdin.write(payload)
+            worker.stdin.flush()
+            response_line = worker.stdout.readline()
+        except (BrokenPipeError, OSError) as exc:
+            last_error = str(exc)
+            _close_yaml_worker()
+            if attempt == 0:
+                continue
+            raise ValueError(f'Invalid YAML in {name}: {last_error}') from exc
+        if response_line:
+            return json.loads(response_line)
+        stderr = worker.stderr.read().strip() if worker.stderr is not None else ''
+        last_error = stderr or 'YAML worker exited unexpectedly'
+        _close_yaml_worker()
+        if attempt == 0:
+            continue
+    raise ValueError(f'Invalid YAML in {name}: {last_error}')
+
+
 def parse_yaml(text, name):
     # Ruby/Psych is available in the standard GitHub-hosted Ubuntu image.
     # Safe loading rejects malformed YAML and untrusted object tags.
-    result = subprocess.run(
-        ['ruby', '-ryaml', '-rjson', '-e', 'puts JSON.generate(YAML.safe_load(STDIN.read))'],
-        input=text, text=True, capture_output=True,
-    )
-    require(result.returncode == 0, f'Invalid YAML in {name}: {result.stderr.strip()}')
-    value = json.loads(result.stdout)
+    response = _query_yaml_worker(text, name)
+    require(response.get('ok'), f"Invalid YAML in {name}: {str(response.get('error', '')).strip()}")
+    value = response.get('value')
     require(isinstance(value, dict), f'Expected a YAML mapping in {name}')
     return value
 
