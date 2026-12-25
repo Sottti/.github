@@ -1,5 +1,6 @@
 """Validate the shared files and the documented protected-branch contract."""
 
+from functools import lru_cache
 import json
 from pathlib import Path
 import re
@@ -22,13 +23,19 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def parse_yaml(text, name):
+@lru_cache(maxsize=None)
+def run_ruby_yaml(text):
     # Ruby/Psych is available in the standard GitHub-hosted Ubuntu image.
     # Safe loading rejects malformed YAML and untrusted object tags.
-    result = subprocess.run(
+    # Starting Ruby is slow and the tests parse the same files many times, so run it once per text.
+    return subprocess.run(
         ['ruby', '-ryaml', '-rjson', '-e', 'puts JSON.generate(YAML.safe_load(STDIN.read))'],
         input=text, text=True, capture_output=True,
     )
+
+
+def parse_yaml(text, name):
+    result = run_ruby_yaml(text)
     require(result.returncode == 0, f'Invalid YAML in {name}: {result.stderr.strip()}')
     value = json.loads(result.stdout)
     require(isinstance(value, dict), f'Expected a YAML mapping in {name}')

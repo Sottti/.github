@@ -2,12 +2,15 @@ import copy
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
+import validate_repository
 from validate_repository import (REQUIRED_FILES, parse_yaml, validate_action, validate_cleanup_workflow,
                                  validate_tree, validate_workflow)
 
@@ -24,6 +27,20 @@ class RepositoryValidationTest(unittest.TestCase):
 
     def test_current_repository_is_valid(self):
         validate_tree(self.root)
+
+    def test_unsafe_and_non_mapping_yaml_is_rejected(self):
+        for text, message in (('value: !ruby/object:Object {}\n', 'Invalid YAML in sample.yml'),
+                              ('- one\n', 'Expected a YAML mapping in sample.yml'),
+                              ('', 'Expected a YAML mapping in sample.yml')):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, message):
+                parse_yaml(text, 'sample.yml')
+
+    def test_repeated_yaml_runs_ruby_once_and_returns_separate_values(self):
+        validate_repository.run_ruby_yaml.cache_clear()
+        with mock.patch.object(validate_repository.subprocess, 'run', wraps=subprocess.run) as run:
+            parse_yaml('jobs: {verify: {}}\n', 'first.yml')['jobs'].clear()
+            self.assertEqual(parse_yaml('jobs: {verify: {}}\n', 'second.yml'), {'jobs': {'verify': {}}})
+        self.assertEqual(run.call_count, 1)
 
     def test_invalid_community_configuration_yaml_is_rejected(self):
         (self.root / '.github/ISSUE_TEMPLATE/config.yml').write_text('blank_issues_enabled: [\n')
